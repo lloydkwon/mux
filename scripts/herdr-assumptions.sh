@@ -162,6 +162,27 @@ rm -f "$STALE_SOCK"
 ok "죽은 서버가 남긴 소켓도 server_not_running" "server_not_running" \
 	"$(printf '%s' "$STALE_ERR" | jq -r '.error.code // empty' 2>/dev/null)"
 
+# 10. 부모 사슬 — tmux/claude_holders.go 가 herdr pane 안의 대화를 comm 으로 가린다(agent list 가 알리지 않은 대화
+# 둘을 입양한 일이 있다, 2026-11-29). 이 셸은 herdr pane 안이니 조상 가운데 comm 이 «herdr» 인 서버가 있어야 한다
+# (0.9.5: claude ← zsh ← herdr server). /proc 이 없으면(Linux 가 아님) mux 도 사슬을 읽지 않으므로 건너뛴다.
+echo
+echo "10. 부모 사슬 — herdr pane 의 셸 위에 comm 이 herdr 인 프로세스가 있다 (tmux/claude_holders.go)"
+if [ -r "/proc/$$/stat" ]; then
+	FOUND=""
+	P=$$
+	for _ in $(seq 32); do
+		P=$(sed -E 's/^.*\) [A-Za-z] ([0-9]+) .*/\1/' "/proc/$P/stat" 2>/dev/null)
+		[ -n "$P" ] && [ "$P" -gt 1 ] || break
+		if [ "$(cat "/proc/$P/comm" 2>/dev/null)" = herdr ]; then
+			FOUND=herdr
+			break
+		fi
+	done
+	ok "조상 가운데 comm 이 herdr 인 프로세스" "herdr" "$FOUND"
+else
+	echo "  SKIP  /proc 이 없어 건너뜁니다"
+fi
+
 echo
 if [ "$FAILED" -eq 0 ]; then
 	echo "$CHECKED 개 전부 통과 — $VERSION 에서 mux 의 가정이 유지됩니다."

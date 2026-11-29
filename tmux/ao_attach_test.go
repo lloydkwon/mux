@@ -146,8 +146,10 @@ func newSessionRuns(m *mockRunner) []string {
 }
 
 // 처음에는 ao-<id> 세션을 만든다. pane 은 ao attach 를 감싼 sh 이고, 그 pane 에 이 id 의 표식을 달고, 창에는
-// 패널을 끄는 표식을 단다 — 셋이 한 명령 목록이다. 폭 80 은 만들 때 붙는 패널(after-new-session, 140 이상)을
-// 피하려는 것이다. 패널이 남으면 ao attach 가 끝나도 세션이 닫히지 않는다.
+// 패널을 끄는 표식과 window-size latest 를 단다 — 넷이 한 명령 목록이다. 폭 80 은 만들 때 붙는 패널
+// (after-new-session, 140 이상)을 피하려는 것이다 — 그 훅은 같은 목록의 표식보다 먼저 돈다(tmux-assumptions 22절).
+// 패널이 남으면 ao attach 가 끝나도 세션이 닫히지 않는다. window-size latest 는 전역이 manual 인 서버에서도 창이
+// 붙은 클라이언트 크기를 따르게 한다 — 80x24 에 머물면 ao attach 가 AO 의 PTY 를 80x24 로 붙잡는다.
 func TestOpenAOAttachCreatesTheViewerSession(t *testing.T) {
 	withMock(t, func(m *mockRunner) {
 		m.OnOutput([]byte("0  main\n0  main\n"), nil, "tmux", listViewersKey...)
@@ -163,7 +165,8 @@ func TestOpenAOAttachCreatesTheViewerSession(t *testing.T) {
 		want := "tmux new-session -d -s ao-agent-orchestrator-fork-1 -c /w/ao##1 -x 80 -y 24 " +
 			"sh -c " + aoAttachScript + " sh agent-orchestrator-fork-1 " +
 			"; set-option -p -t =ao-agent-orchestrator-fork-1: @mux_ao_attach agent-orchestrator-fork-1 " +
-			"; set-option -w -t =ao-agent-orchestrator-fork-1: @mux_panel_off 1"
+			"; set-option -w -t =ao-agent-orchestrator-fork-1: @mux_panel_off 1 " +
+			"; set-option -w -t =ao-agent-orchestrator-fork-1: window-size latest"
 		if got := newSessionRuns(m); len(got) != 1 || got[0] != want {
 			t.Errorf("new-session calls = %q\nwant [%q]", got, want)
 		}
@@ -298,4 +301,46 @@ func TestAOAttachScriptWaitsOnlyOnFailure(t *testing.T) {
 			t.Errorf("the failure did not say what happened: %q", got)
 		}
 	})
+}
+
+// 패널 훅(auto)은 ao attach pane 이 있는 창에서 물러난다 — 창의 패널 끄기 표식이 없어도. 2026-11-29 사용자 서버의
+// ao attach 세션에 패널이 붙었을 때, pane 표식은 남았는데 창 표식은 없었다. 창 표식 하나에만 기대면 그것이 어떤
+// 길로든 사라지는 순간 다음 훅이 패널을 넣는다. 손으로 연 것(prefix + a, auto=false)은 결정이라 그대로 연다.
+func TestTogglePanelAutoStandsDownInAnAOAttachWindow(t *testing.T) {
+	setup := func(m *mockRunner, marks string) {
+		mockPanelWindowWidth(m, "236")
+		m.OnOutput([]byte("%3 sh -c ao attach\n"), nil, "tmux", "list-panes", "-t", "@7",
+			"-F", "#{pane_id} #{pane_start_command}")
+		m.OnOutput([]byte("\n"), nil, "tmux", "show-options", "-wqv", "-t", "@7", "@mux_panel_off")
+		m.OnOutput([]byte(marks), nil, "tmux", "list-panes", "-t", "@7", "-F", "#{@mux_ao_attach}")
+		m.OnOutput([]byte("27\n"), nil, "tmux", "list-clients", "-t", "work", "-F", "#{client_pid}")
+	}
+	notVSCode := func(int, string) bool { return false }
+	for _, tc := range []struct {
+		name  string
+		marks string
+		auto  bool
+		split bool
+	}{
+		{name: "ao attach pane 이 있으면 훅은 물러난다", marks: "agent-orchestrator-fork-1\n", auto: true},
+		{name: "사람이 연 pane 이 옆에 있어도 물러난다", marks: "\nagent-orchestrator-fork-1\n", auto: true},
+		{name: "표식이 없는 창에는 그대로 연다", marks: "\n", auto: true, split: true},
+		{name: "손으로 열면 연다", marks: "agent-orchestrator-fork-1\n", auto: false, split: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withMock(t, func(m *mockRunner) {
+				setup(m, tc.marks)
+				old := clientEnvHas
+				clientEnvHas = notVSCode
+				defer func() { clientEnvHas = old }()
+
+				if err := TogglePanel("%3", tc.auto); err != nil {
+					t.Fatalf("TogglePanel: %v", err)
+				}
+				if got := ran(m, "split-window"); got != tc.split {
+					t.Errorf("split = %v, want %v (ran %v)", got, tc.split, m.runs)
+				}
+			})
+		})
+	}
 }

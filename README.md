@@ -77,6 +77,9 @@ Running Claude in one session, Codex in another, and a dev server in a third? Sw
   enter. When your `ao` has `ao attach`, enter instead opens AO's own screen for
   that conversation in a tmux session (`ao attach <AO session id>`, `Ctrl-]`
   detaches); otherwise the preview and the status line say why it stays closed.
+  A conversation still alive in a herdr pane or in another tmux server (another
+  socket) is left alone the same way — adopting it would put a second process on
+  one conversation — and the preview and the status line name what holds it.
 - **`mux --herdr` lists [herdr](https://herdr.dev) workspaces instead** — if
   your sessions have moved to herdr, the same screen still works: workspaces
   become rows, the agents inside them become the rows underneath, and the

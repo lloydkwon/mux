@@ -167,16 +167,17 @@ func aoManagedNotice(r tmux.ClaudeRun, aoAttach bool) string {
 	return b.String()
 }
 
-// heldRefusal 은 tmux 밖에서 쥔 대화(herdr)에서 Enter 를 눌렀을 때 상태 줄에 뜬다.
+// heldRefusal 은 tmux 밖에서 쥔 대화(herdr, 다른 tmux 서버)에서 Enter 를 눌렀을 때 상태 줄에 뜬다. 쥔 쪽의 이름은
+// 한 번만 쓴다 — 다른 서버의 이름에는 소켓 경로가 들어 길고, 68칸 팝업에서는 줄 끝이 잘린다.
 func heldRefusal(r tmux.ClaudeRun) string {
 	if r.HeldUnsure {
 		return r.HeldBy + " could not be read — not opened here, it may still hold this conversation"
 	}
-	return "held by " + r.HeldBy + " — not opened here, go to it in " + r.HeldBy
+	return "held by " + r.HeldBy + " — not opened here, go to it there"
 }
 
-// heldNotice 는 tmux 밖에서 쥔 대화(herdr)의 미리보기다. aoManagedNotice 와 같은 이유로 claude --resume 명령을
-// 싣지 않는다 — 여기서 Enter 는 아무것도 시작하지 않는다.
+// heldNotice 는 tmux 밖에서 쥔 대화(herdr, 다른 tmux 서버)의 미리보기다. aoManagedNotice 와 같은 이유로 claude
+// --resume 명령을 싣지 않는다 — 여기서 Enter 는 아무것도 시작하지 않는다.
 func heldNotice(r tmux.ClaudeRun) string {
 	var b strings.Builder
 	if r.HeldUnsure {
@@ -186,9 +187,9 @@ func heldNotice(r tmux.ClaudeRun) string {
 		b.WriteString("This conversation is held by " + r.HeldBy + ".\n\n")
 	}
 	writeRunFacts(&b, r)
-	b.WriteString("\nEnter does not open it here. " + r.HeldBy + " can send it its next message at any\n")
+	b.WriteString("\nEnter does not open it here. Its next message can come from there at any\n")
 	b.WriteString("time (a review loop, or you typing in that pane), so a copy started here\n")
-	b.WriteString("would hold the same conversation id as the one " + r.HeldBy + " is driving.\n")
+	b.WriteString("would hold the same conversation id as the process already running it.\n")
 	return b.String()
 }
 
@@ -209,8 +210,8 @@ func heldNotice(r tmux.ClaudeRun) string {
 // AO 가 관리하는 대화는 tmux 밖이면 resume 도 포크도 하지 않는다. 그래서 이 검사는 포크
 // 판단보다 앞에 있다. `ao attach` 가 있고 AO 세션 id 를 읽었으면 그 AO 세션의 화면에 붙고
 // (aoAttachRequest — 세션을 찾거나 만드는 것은 cmd/mux), 아니면 거절한다. tmux 안에 있으면 위의
-// 첫 분기로 그 세션에 간다: 이미 열린 것을 보러 가는 일은 아무것도 시작하지 않는다. herdr 가 쥔
-// 대화(HeldBy)는 거절뿐이다.
+// 첫 분기로 그 세션에 간다: 이미 열린 것을 보러 가는 일은 아무것도 시작하지 않는다. herdr 나 다른 tmux
+// 서버가 쥔 대화(HeldBy)는 거절뿐이다.
 func (c *claudeSource) Activate(session string) (activation, bool) {
 	r, ok := c.find(session)
 	if !ok {

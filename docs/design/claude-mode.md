@@ -1,6 +1,6 @@
 # `mux --claude` — 대화를 행으로
 
-> 관련 코드: tmux/claude_sessions.go, tmux/ao_attach.go, ui/source_claude.go, cmd/mux (adoptClaudeSessions, runTUI 의 AOAttachRequest 분기)
+> 관련 코드: tmux/claude_sessions.go, tmux/claude_holders.go, tmux/ao_attach.go, ui/source_claude.go, cmd/mux (adoptClaudeSessions, runTUI 의 AOAttachRequest 분기)
 >
 > 원래 루트 `CLAUDE.md` 의 절이었다(2026-10-14 분리, 본문은 그대로). 본문의 «이 파일»·«위/아래 절»은 `docs/design/` 의 다른 문서일 수 있다 — 색인은 `docs/design/README.md`.
 
@@ -97,7 +97,8 @@ mock runner 가 없어 Update 에서 tmux 를 만지면 `go test ./ui` 가 개�
 **판정은 cwd 다** — AO 데이터 폴더 아래인가(`ClaudeRun.AOManaged`). 상태 파일의
 `entrypoint` 로는 못 가른다: 워커가 `cli` 였다(오케스트레이터는 `sdk-ts`). `/proc/<pid>/environ`
 의 AO 변수나 부모 프로세스 이름으로 가르는 안은 버렸다 — Linux 전용이고, 대화마다 파일을
-하나 더 읽으며, 권한에 따라 못 읽는다. (붙을 AO 세션 id 는 이 판정이 끝난 AO 대화에 대해서만
+하나 더 읽으며, 권한에 따라 못 읽는다. (부모 사슬은 «다른 tmux 서버·herdr 안인가» 라는 다른 물음에는
+쓴다 — 그 물음에는 cwd 같은 다른 단서가 없다. 아래 «다른 tmux 서버·herdr 안의 대화는 부모 사슬로 가린다».) (붙을 AO 세션 id 는 이 판정이 끝난 AO 대화에 대해서만
 environ 에서 읽는다 — 아래 «AO 대화는 `ao attach` 로 본다». 거기서는 못 읽으면 붙지 못할 뿐이다.)
 
 **뿌리는 합집합이다.** 기본값 `~/.ao/data`(`homeDir()` 로 구해 테스트의 임시 home 을
@@ -180,11 +181,28 @@ Enter 가 칠 명령(`ao attach <id>`)과 «AO 가 계속 몬다, 둘째 사본�
   이 사용자의 `@resurrect-processes` 에 ao 가 없어서, 저장 때 살아 있던 `ao-<id>` 는 옛 화면이 그려진 맨 셸로
   돌아온다. 그리로 가면 멈춘 AO 화면을 보게 된다. 그때는 `-2` 로 새로 만들고, 남은 셸은 사용자 몫이다.
 - **패널을 붙이지 않는다.** 패널이 붙으면 ao attach pane 이 닫혀도 패널이 남아 세션이 살아 있고(다음 Enter 가
-  패널뿐인 창으로 간다), AO 의 PTY 도 패널 폭만큼 좁아진다. 만들 때의 `after-new-session` 훅은 창 폭으로 피하고
-  (80x24 — 패널 기준 140 아래, `mux task` 의 120 과 같은 수), 클라이언트가 들어올 때의 훅은 창의 `@mux_panel_off`
-  가 막는다. 표식 둘은 new-session 과 **한 명령 목록**이라 클라이언트가 붙기 전에 달린다. 실측(2026-11-29): 패널
-  끄기 표식을 뺀 빌드로 e2e 를 돌리자 그 세션의 pane 이 2 가 되고 ao attach 가 끝나도 세션이 닫히지 않았다.
-  손으로 패널을 열면(`prefix + a`) 그 세션은 ao attach 가 끝나도 남고, 다음 Enter 는 살아 있는 표식이 없어 `-2` 를 만든다.
+  패널뿐인 창으로 간다), AO 의 PTY 도 패널 폭만큼 좁아진다. 막는 자리가 셋이다.
+  - 만들 때의 `after-new-session` 훅은 **창 폭으로만** 피한다(80x24 — 패널 기준 140 아래, `mux task` 의 120 과 같은
+    수). 그 훅은 같은 명령 목록의 다음 명령보다 먼저 돌아서 표식을 보지 못한다(2026-11-29 3.8 실측, tmux-assumptions
+    22절 — 훅이 읽은 값이 `ao=[] off=[] w=80`).
+  - 클라이언트가 들어올 때의 훅(client-attached·client-session-changed·client-resized…)은 표식이 막는다. 표식은
+    new-session 과 **한 명령 목록**이라 클라이언트가 붙기 전에 달린다. 실측(2026-11-29): 패널 끄기 표식을 뺀 빌드로
+    e2e 를 돌리자 그 세션의 pane 이 2 가 되고 ao attach 가 끝나도 세션이 닫히지 않았다.
+  - 표식은 **둘 다** 본다 — 창의 `@mux_panel_off` 와 pane 의 `@mux_ao_attach`(`TogglePanel` 의 auto 경로가
+    `windowHoldsAOAttach` 로, 패널을 새로 열려고 할 때만 list-panes 한 번). 2026-11-29 22:44 사용자 서버에서 만든 지
+    1초 뒤 그 세션에 패널(`mux watch`, 22:44:03)이 붙었고, pane 표식은 남았는데 창 옵션은 하나도 없었다. 원인은 찾지
+    못했다. 같은 훅·크기 설정(`window-size latest`, `aggressive-resize on`, `default-size 80x24`, `pane-border-format`
+    의 `mux border`, `base-index 1`)을 단 격리 서버에서 맨 터미널의 attach-session(사용자의 흐름 — ssh 의 맨 셸에서
+    `mux --claude`), tmux 안의 switch-client, 앞선 입양 다섯 건과 `session-created` 의 느린 저장 흉내까지 재현해 봤지만
+    매번 pane 1, 표식 둘 다 그대로였다. 창 표식을 지우는 코드는 손으로 여는 길(`prefix + a` → `TogglePanel(auto=false)`
+    → `SetPanelDisabled(false)` 의 `set-option -wu` 뒤 split)뿐이고, 본 모양(창 표식 없음·패널 있음)이 그 길이 남기는
+    것과 같지만 그 키를 눌렀다는 근거는 없다. 그래서 창 표식 하나에만 기대지 않는다. 손으로 연 것은 그대로 결정이다 —
+    그 세션은 ao attach 가 끝나도 남고, 다음 Enter 는 살아 있는 표식이 없어 `-2` 를 만든다.
+- **창은 붙은 클라이언트의 크기를 따른다.** 창의 `window-size` 를 `latest` 로 단다(같은 명령 목록). 전역이 `manual` 인
+  서버에서는 창이 default-size(`-x`·`-y` 가 세션에 단 80x24)에 머물러 ao attach 가 AO 의 PTY 를 80x24 로 붙잡았다
+  (2026-11-29 격리 서버 실측 — 전역 latest·smallest·largest 는 236x51 클라이언트에 236x50 으로 커지고 manual 만 80x24.
+  e2e 의 셋째 경우가 이것을 지킨다). 이 사용자의 설정은 `latest` 라 걸리지
+  않지만, 붙잡히는 쪽이 AO 의 데스크톱 화면이라 값을 정해 둔다.
 - `Ctrl-]` 로 떨어져 세션이 닫히면 클라이언트가 어디로 갈지는 tmux 의 `detach-on-destroy` 가 정한다(이 사용자는 off —
   다른 세션으로 간다. 기본값 on 이면 클라이언트가 떨어진다).
 - attach 가 실패하면(`switch-client` 할 클라이언트가 없는 드문 경우) 만든 세션은 뒤에 남아 AO 의 PTY 를 80x24 로
@@ -194,6 +212,9 @@ Enter 가 칠 명령(`ao attach <id>`)과 «AO 가 계속 몬다, 둘째 사본�
 아무도 보지 않는 80x24 로 AO 의 PTY 크기를 붙잡아 데스크톱 화면을 계속 줄여 놓는다. Enter 를 눌렀을 때만 연다.
 
 지키는 테스트: `TestEnvValueReadsOneVariableFromEnviron`, `TestValidAOSessionIDKeepsOnlyPlainIDs`,
+`TestTogglePanelAutoStandsDownInAnAOAttachWindow`(창 표식 없이 pane 표식만 있어도 훅은 물러나고, 손으로 열면 연다),
+e2e `TestAOAttachSessionFollowsTheClientWithoutAPanel`(사용자 서버의 크기 설정 아래 236x51 클라이언트 — 창이 236x50 으로
+커지고 pane 1. 창 표식을 지운 경우, 전역 manual 인 경우),
 `TestScanReadsAOSessionIDOnlyForAOConversations`, `TestAOAttachAvailableAsksAOAttachHelp`,
 `TestOpenAOAttachCreatesTheViewerSession`, `TestOpenAOAttachGoesToTheLiveViewer`,
 `TestOpenAOAttachSkipsASessionThatIsNotItsViewer`, `TestOpenAOAttachRefusesABadID`,
@@ -211,7 +232,8 @@ e2e `TestClaudeModeAttachesToAnAOSession`(가짜 ao — 켤 때 묻는 한 줄�
 2026-11-24 에 사용자가 herdr 와 mux 를 함께 쓰기로 하면서 생겼다. 그 전까지 입양은 herdr 에 흩어진 일을 mux 로
 들여오는 길이었는데, 함께 쓰면 herdr 에 둔 일은 거기 남아야 한다.
 
-**판정은 herdr 에 묻는다.** cwd 로는 못 가른다 — herdr pane 은 어느 프로젝트 폴더에서나 돈다. `/proc/<pid>/environ`
+**판정은 herdr 에 먼저 묻는다.** (묻는 것으로 모자랐다 — 2026-11-29 에 herdr pane 안의 대화 둘을 agent list 가 알리지
+않아 입양했다. 그래서 그 프로세스의 부모 사슬도 본다, 다음 절.) cwd 로는 못 가른다 — herdr pane 은 어느 프로젝트 폴더에서나 돈다. `/proc/<pid>/environ`
 의 `HERDR_ENV` 는 AO 때 버린 이유(Linux 전용, 대화마다 파일 하나, 권한)가 그대로다. herdr 안에서 띄운 tmux 서버라면
 그 pane 들도 그 변수를 물려받아 잘못 걸릴 수 있다(추론, 재지 않음). `herdr agent list` 의 `agent_session`(kind `"id"`)이 Claude 대화 id 를
 그대로 준다(0.9.5 스키마도 같다).
@@ -241,6 +263,65 @@ e2e `TestClaudeModeAttachesToAnAOSession`(가짜 ao — 켤 때 묻는 한 줄�
 가짜 실행 파일과 진짜 러너, 멎은 서버의 제한 시간, herdr 없음), `TestClaudeEnterRefusesAHerdrHeldConversation`,
 `TestClaudePreviewSaysHerdrHoldsItAndOffersNoResume`, `TestClaudeEnterStillGoesToAHerdrHeldConversationInTmux`, e2e
 `TestClaudeModeLeavesHerdrHeldConversationsAlone`.
+
+### 다른 tmux 서버·herdr 안의 대화는 부모 사슬로 가린다
+
+**본 것(2026-11-29 22:43).** `mux --claude` 를 켜자 대화 다섯을 입양했는데, 다섯 모두 원래 프로세스가 다른 곳에서
+살아 있었다 — 대화 하나를 프로세스 둘이 쥐었다.
+- 셋은 **다른 tmux 서버** 안이었다. 소켓 `/tmp/tmux-1000/default`, 서버 pid 1747499 — 이 사용자의 서버는
+  `TMUX_TMPDIR=~/.local/state/tmux` 라 소켓이 `~/.local/state/tmux/tmux-1000/default` 다. 부모 사슬은 claude ← zsh ←
+  `tmux: server`(1747499). 그 서버는 11-27 에 시험이 잘못 띄운 것이고 resurrect 가 사용자 세션을 거기 복원했다.
+  사용자는 그 서버를 끄지 않기로 했다 — mux 는 그 서버에 아무것도 하지 않고, 거기 대화를 건드리지 않을 뿐이다.
+- 둘은 **herdr** pane 안이었다(claude ← zsh ← `herdr`(314038, `herdr server`)). herdr 의 agent list 가 그 둘을 쥔
+  것으로 알리지 않았다(`ClaudeHolds`).
+
+**상태 파일로는 못 가른다.** 다른 서버 안의 Claude 도 `tmux` 칸(«세션:@창.%pane»)을 적는다. 스캔은 그 pane id 를 쓰는
+서버의 pane 목록에서 찾는데(`claudeSessionName`), 다른 서버의 pane 은 거기 없으니 «tmux 밖» 이 된다. pane id 는 서버마다
+%0 부터라 겹칠 수도 있지만, 그 경우는 pid 검사(`pidInPane`)가 이미 남의 pane 으로 가른다. 쓰는 서버는 다른 서버를 모른다.
+
+**판정은 그 프로세스의 부모 사슬이다** (`tmux/claude_holders.go`). tmux 밖 대화의 Claude pid 에서 `/proc/<pid>/stat` 의
+ppid 를 따라 올라가며 고리마다 comm 을 본다. comm 은 같은 stat 줄의 둘째 칸에서 읽는다 — `/proc/<pid>/comm` 과 같은
+값(커널의 task comm)이라 고리마다 파일 하나로 끝난다. 가장 가까운 것이 이긴다:
+- comm 이 `tmux: server` 이고 **쓰는 서버가 아니면** → `another tmux server (<소켓>)`. 쓰는 서버면 거기서 멈춘다 — mux 가
+  닿는 서버이고, 그 서버를 띄운 것(herdr pane 따위)은 이 대화를 쥐지 않는다. 쓰는 서버의 pid 는
+  `display-message -p '#{pid}'` 이고(러너를 거친다), 스캔에 많아야 한 번, 사슬에 tmux 서버가 보일 때만 묻는다. 못 읽으면 0
+  이라 어느 tmux 서버든 다른 서버다 — 놓치면 같은 id 를 두 프로세스가 잡고, 잘못 막으면 Enter 한 번이 거절될 뿐이다.
+- comm 이 `herdr` → `herdr`.
+- 이름 속 소켓은 그 Claude 프로세스가 물려받은 `TMUX`(«소켓,서버 pid,세션», tmux-assumptions 23절)에서 읽고, pid 칸이 사슬의
+  서버와 같을 때만 믿는다(물려받은 낡은 값일 수 있다). 아니면 `another tmux server (pid N)`.
+
+**ExternalHolds 와의 순서.** herdr 가 분명히 «쥐었다» 고 답한 대화는 그대로 둔다. 아무도 답하지 않았거나 herdr 를 읽지
+못해 «쥐었다고 본»(`HeldUnsure`) 대화에만 사슬이 답한다 — 사슬이 찾으면 분명한 답이다. tmux 안의 대화와 AO 대화는 사슬을
+읽지 않는다(앞은 Enter 가 그리로 갈 뿐이고, 뒤는 이미 막혔다).
+
+**쥔 것은 대화다.** 같은 id 를 tmux 밖 프로세스 둘이 쥐면 행은 하나(`preferRun` — 더 최근 쪽)인데, 그 가운데 하나라도
+다른 곳이 쥐었으면 남은 행도 쥔 것으로 싣는다. 맨 터미널 쪽 행이 남았다고 입양하면 셋째 프로세스가 된다. herdr 의
+id 답(`ExternalHolds.IDs`)이 원래 대화 단위였던 것과 맞춘다. 쓰는 서버 안의 사본이 있으면 그 행은 tmux 행이고 Enter 는
+그리로 간다(그대로).
+
+**모르면 지금 동작이다.** `/proc` 이 없거나(Linux 가 아님) 프로세스가 이미 없으면 사슬은 nil 이고 쥔 것이 없다. herdr 의
+«못 읽음» 을 «쥐었음» 으로 보는 것과 반대인데, 여기서 «모름» 을 쥔 것으로 보면 Linux 가 아닌 곳에서 모든 tmux 밖 대화가
+영영 막힌다. 맨 터미널(사슬에 tmux 서버도 herdr 도 없음)의 대화도 지금처럼 입양한다.
+
+**비용은 스캔 안에 있다.** 스캔은 `claudeRunTTL`(1초) 뒤에 있고, 사슬은 tmux 밖·AO 아님·아직 아무도 답하지 않은 대화에만
+읽는다 — 대화마다 사슬 깊이만큼(이 기계에서 3~5개, 상한 32) 작은 파일이다. `/proc` 전체를 훑지 않는다.
+
+**표시는 herdr 와 같다** (`HeldBy`). 목록에 남기고, 미리보기는 «held by …» 와 이유를 말하며 resume 명령을 싣지 않고,
+Enter 는 상태 줄에 «held by … — not opened here, go to it there» 를 남긴다. 쥔 쪽의 이름은 한 번만 쓴다 — 소켓 경로가
+들어 길고, 68칸 팝업에서는 줄 끝이 잘린다.
+
+**시험 하네스의 결과.** 시험을 사용자의 tmux 안에서 돌리면 시험 프로세스의 자식은 모두 사용자 서버 아래라, 격리 서버에서
+보면 «다른 tmux 서버» 다. 그래서 e2e 의 «tmux 밖 대화» 흉내는 고아 sleep 이다(`orphanSleep` — sh 가 먼저 끝나 subreaper 의
+자식이 된다). 단위 시험은 사슬을 이음새(`procAncestors`, `tmuxEnvOf`)로 주고, `withClaudeSessions` 의 기본은 «모른다» 다.
+
+지키는 테스트: `TestParseStatLinkReadsCommAndParent`, `TestChainHolderNamesTheNearestHolder`,
+`TestForeignServerLabelTrustsTMUXOnlyForThatServer`, `TestReadProcAncestorsWalksTheRealParentChain`(진짜 /proc),
+`TestAdoptableRunsSkipsConversationsInAnotherTmuxServerOrHerdr`(쓰는 서버 pid 는 한 번만 묻는다),
+`TestChainAnswersOnlyWhereNothingElseHas`, `TestAHeldCopyHoldsTheWholeConversation`,
+`TestClaudeEnterRefusesAConversationInAnotherTmuxServer`, e2e
+`TestClaudeModeLeavesConversationsInAnotherTmuxServerAlone`(둘째 격리 서버의 pane), `scripts/tmux-assumptions.sh` 23절,
+`scripts/herdr-assumptions.sh` 10절(herdr 안에서만 돈다). 고친 빌드로 이 기계의 대화를 읽기만 한 스캔(2026-11-29)에서
+위 다섯이 모두 `HeldBy`(셋은 `another tmux server (/tmp/tmux-1000/default)`, 둘은 `herdr`)였고 입양 후보가 아니었다.
 
 ### enter 의 뜻이 소스마다 다르다 — `sourceActivator`
 

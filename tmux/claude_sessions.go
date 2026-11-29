@@ -60,9 +60,11 @@ type ClaudeRun struct {
 	// Claude 프로세스의 환경(AO_SESSION_ID)에서 AO 대화에 대해서만 읽고(scanClaudeRuns), 모양을 검사한다
 	// (validAOSessionID). 읽지 못하면(Linux 가 아님, 프로세스가 사라짐, 이상한 값) 빈 값이고 Enter 는 거절한다.
 	AOSessionID string
-	// HeldBy 는 tmux 밖의 무엇이 이 대화를 쥐고 몰고 있다는 뜻이고, 그 이름이다("herdr"). 빈 값이면 아무도 쥐지
-	// 않았다. AO 와 같은 이유로 입양도 Enter 의 resume 도 하지 않는다 — herdr-loop 는 idle 인 실행세션에
-	// `herdr agent prompt` 로 다음 지시를 넣는다. 판정은 scanClaudeRuns 가 externalHolds 로 한다.
+	// HeldBy 는 tmux 밖의 무엇이 이 대화를 쥐고 몰고 있다는 뜻이고, 그 이름이다("herdr", "another tmux server
+	// (/tmp/tmux-1000/default)"). 빈 값이면 아무도 쥐지 않았다. AO 와 같은 이유로 입양도 Enter 의 resume 도 하지
+	// 않는다 — herdr-loop 는 idle 인 실행세션에 `herdr agent prompt` 로 다음 지시를 넣고, 다른 tmux 서버의 pane 에서는
+	// 사람이 계속 친다. 판정은 scanClaudeRuns 가 한다: externalHolds(herdr 에 묻기)가 먼저, 그다음 그 프로세스의 부모
+	// 사슬(claude_holders.go — 다른 tmux 서버나 herdr 안인가).
 	HeldBy string
 	// HeldUnsure 는 쥔 쪽에 물었지만 답을 읽지 못해, 쥐었다고 «본» 것이라는 뜻이다(ExternalHolds.Unknown).
 	HeldUnsure bool
@@ -230,6 +232,8 @@ func scanClaudeRuns() []ClaudeRun {
 	aoRoots := aoDataRoots()
 	// tmux 밖에서 쥔 쪽(herdr)에도 스캔당 한 번 묻는다.
 	holds := externalHolds()
+	// 부모 사슬로 가리는 판정기도 스캔당 하나다 — 쓰는 tmux 서버의 pid 를 많아야 한 번 묻는다(claude_holders.go).
+	holderOf := outsideHolders()
 
 	// Keyed by session id: one conversation is one row however many processes
 	// hold it. Measured, two did — the same id alive in a herdr pane and in a
@@ -255,7 +259,24 @@ func scanClaudeRuns() []ClaudeRun {
 		if held, unsure := holds.heldBy(run); held {
 			run.HeldBy, run.HeldUnsure = holds.By, unsure
 		}
-		if prev, dup := best[run.SessionID]; dup && !preferRun(run, prev) {
+		// 아무도 분명히 답하지 않은 tmux 밖 대화는 그 프로세스의 부모 사슬을 본다 — 다른 tmux 서버나 herdr 안이면
+		// 거기서 살아 있는 것이다. AO 대화는 이미 막혀 있어 읽지 않는다. 사슬을 모르면(Linux 가 아님) 빈 값이다.
+		if run.TmuxSession == "" && !run.AOManaged && (run.HeldBy == "" || run.HeldUnsure) {
+			if by := holderOf(run.Session.AIPID); by != "" {
+				run.HeldBy, run.HeldUnsure = by, false
+			}
+		}
+		if prev, dup := best[run.SessionID]; dup {
+			keep, drop := prev, run
+			if preferRun(run, prev) {
+				keep, drop = run, prev
+			}
+			// 행은 하나지만 쥔 것은 대화다: tmux 밖 사본 가운데 하나라도 다른 곳(herdr, 다른 tmux 서버)이 쥐었으면
+			// 남은 행도 쥔 것이다 — 맨 터미널 쪽 행을 입양하면 셋째 프로세스가 된다. 쓰는 서버 안의 행은 그대로다.
+			if keep.TmuxSession == "" && keep.HeldBy == "" && drop.HeldBy != "" {
+				keep.HeldBy, keep.HeldUnsure = drop.HeldBy, drop.HeldUnsure
+			}
+			best[run.SessionID] = keep
 			continue
 		}
 		best[run.SessionID] = run
@@ -519,7 +540,8 @@ type AdoptedRun struct {
 // 오케스트레이터 대화가 둘 다 tmux 밖·idle 이라 이 조건에 맞았다.
 //
 // **herdr 가 쥔 대화도 빼낸다**(HeldBy). 같은 꼴이다 — herdr-loop 는 idle 인 실행세션에
-// `herdr agent prompt` 로 다음 지시를 넣고, 사람도 그 herdr pane 에 계속 친다.
+// `herdr agent prompt` 로 다음 지시를 넣고, 사람도 그 herdr pane 에 계속 친다. 다른 tmux 서버 안에서 사는
+// 대화(부모 사슬로 가린다)도 HeldBy 다 — 2026-11-29 에 그런 대화 셋을 입양해 한 대화를 두 프로세스가 쥐었다.
 func AdoptableRuns(runs []ClaudeRun) []ClaudeRun {
 	var out []ClaudeRun
 	for _, r := range runs {

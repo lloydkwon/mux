@@ -32,6 +32,8 @@ The default was 200, picked so the width alone would also exclude VS Code's inte
 
 **VS Code는 두 가지로 걸러진다. `@project_dir` 태그가 1순위다.** `SessionOnlyInVSCode`는 붙어 있는 클라이언트를 들여다봐야 답할 수 있는데, `after-new-session` 훅은 클라이언트가 붙기 *전에* 터진다 — 그래서 "VS Code 아님"으로 읽히고 패널이 들어갔으며, ensure 의미상 다시는 안 나왔다. `tmux-project` 프로필이 단 `@project_dir`은 세션이 생긴 순간부터 거기 있고 클라이언트와 무관하므로 그 구멍이 없다 (`SessionProjectDir`, `tmux/session.go`). 태그가 있으면 auto 경로는 물러난다. 태그가 **없는** 것은 증거가 아니므로 아무것도 바꾸지 않는다 — 그때는 클라이언트 검사와 폭 규칙이 그대로 판단한다.
 
+**`ao attach` 를 보는 창에서도 auto 경로는 물러난다** (`tmux/ao_attach.go`). 창의 `@mux_panel_off` 와 pane 의 `@mux_ao_attach` 를 둘 다 본다 — 2026-11-29 사용자 서버에서 창 표식만 사라진 채 패널이 붙었다(원인은 찾지 못했다, claude-mode.md «AO 대화는 `ao attach` 로 본다»). pane 표식은 패널을 새로 열려고 할 때만 list-panes 한 번으로 읽으므로, 이미 패널이 있는 흔한 훅 경우의 비용은 그대로다. 그 세션을 만들 때의 `after-new-session` 훅은 같은 명령 목록의 표식보다 먼저 돌아(tmux-assumptions 22절) 창 폭 80 이 막는다.
+
 The panel block also sets `fill-character` to a space (`fillLines`, 2026-11-03): a fitted window is the size of the terminal in use, so a taller editor terminal on the same session sees rows outside the window, and tmux's default fills them with dots. A blank is the only part of that mismatch that can be fixed — one window has one size — see `tmux/viewport.go`'s header.
 
 `panelHooks` is the list of events after which a window can be on screen without a panel. Each was checked against a real server, since a hook that silently never fires looks exactly like a broken feature. `client-session-changed` is the load-bearing one: clicking a session in the panel runs `switch-client`, landing you in a window that never had a panel. There is no recursion — the ensure runs `split-window`, which makes a pane rather than a window.

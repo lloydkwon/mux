@@ -71,8 +71,9 @@ const (
 	aoAttachOption = "@mux_ao_attach"
 
 	// aoAttachWidth·aoAttachHeight 는 세션을 만들 때의 창 크기다. 패널 자동 삽입의 폭 기준(MinWindowWidth, 기본
-	// 140)보다 작아서 after-new-session 훅이 패널을 붙이지 않는다(task.md 의 120 과 같은 이유). 붙은 클라이언트가 곧
-	// 창을 자기 크기로 바꾼다(window-size latest).
+	// 140)보다 작아서 after-new-session 훅이 패널을 붙이지 않는다(task.md 의 120 과 같은 이유). 그 훅은 같은 명령
+	// 목록의 표식보다 **먼저** 돌기 때문에(2026-11-29 3.8 실측, tmux-assumptions 22절) 만들 때 패널을 막는 것은 이
+	// 폭뿐이다. 붙은 클라이언트가 곧 창을 자기 크기로 바꾼다(창의 window-size latest).
 	aoAttachWidth  = "80"
 	aoAttachHeight = "24"
 
@@ -94,10 +95,16 @@ func aoAttachSessionName(aoID string) string { return "ao-" + SafeSessionName(ao
 // 돌아온다. 이름으로 찾으면 Enter 가 그 멈춘 화면으로 간다. 그때는 이름 뒤에 -2 를 붙여 새로 만든다
 // (freeSessionName).
 //
-// **세션은 ao attach 가 끝나면 닫힌다.** 창에 패널을 끄는 표식(@mux_panel_off)을 단다 — 패널이 붙으면 ao attach
-// pane 이 닫혀도 패널이 남아 세션이 살아 있고, AO 의 PTY 도 패널 폭만큼 좁아진다. 만들 때의 패널은 폭으로 피하고
-// (aoAttachWidth), 그 뒤의 훅(클라이언트가 들어올 때)은 이 표식이 막는다. 표식 둘은 new-session 과 한 명령 목록이라,
-// 클라이언트가 붙기 전에 달린다.
+// **세션은 ao attach 가 끝나면 닫힌다.** 패널이 붙으면 ao attach pane 이 닫혀도 패널이 남아 세션이 살아 있고, AO 의
+// PTY 도 패널 폭만큼 좁아진다. 만들 때의 패널은 폭으로 피하고(aoAttachWidth — 그 훅은 표식보다 먼저 돈다), 그 뒤의
+// 훅(클라이언트가 들어올 때)은 표식이 막는다. 막는 표식은 둘이다: 창의 패널 끄기 표식(@mux_panel_off)과 pane 표식
+// (aoAttachOption — TogglePanel 의 auto 경로가 windowHoldsAOAttach 로 본다). 2026-11-29 사용자 서버에서 창 표식만
+// 사라지고 패널이 붙은 일이 있어(원인은 찾지 못했다, docs/design/claude-mode.md) 한쪽에만 기대지 않는다. 표식은
+// new-session 과 한 명령 목록이라 클라이언트가 붙기 전에 달린다.
+//
+// **창은 붙은 클라이언트의 크기를 따른다.** 창의 window-size 를 latest 로 둔다. 전역이 manual 인 서버에서는 창이
+// default-size(여기서는 -x/-y 의 80x24)에 머물러 ao attach 가 AO 의 PTY 를 80x24 로 붙잡는다(2026-11-29 3.8 격리
+// 서버 실측, e2e TestAOAttachSessionFollowsTheClientWithoutAPanel 의 셋째 경우가 지킨다).
 //
 // 이 함수는 TUI 가 끝난 뒤 cmd/mux 가 부른다 — Bubble Tea 루프 안에서 세션을 만들지 않는다.
 func OpenAOAttach(aoID, dir string) (string, error) {
@@ -116,7 +123,8 @@ func OpenAOAttach(aoID, dir string) (string, error) {
 	}
 	args = append(args, "-x", aoAttachWidth, "-y", aoAttachHeight, "sh", "-c", aoAttachScript, "sh", aoID,
 		";", "set-option", "-p", "-t", exactSessionOption(name), aoAttachOption, aoID,
-		";", "set-option", "-w", "-t", exactSessionOption(name), panelDisabledOption, "1")
+		";", "set-option", "-w", "-t", exactSessionOption(name), panelDisabledOption, "1",
+		";", "set-option", "-w", "-t", exactSessionOption(name), "window-size", "latest")
 	if err := runner.Run("tmux", args...); err != nil {
 		return "", fmt.Errorf("ao attach session %q: %w", name, err)
 	}
@@ -141,4 +149,22 @@ func liveAOViewer(aoID string) string {
 		}
 	}
 	return ""
+}
+
+// windowHoldsAOAttach 는 window 에 ao attach 표식(aoAttachOption)을 단 pane 이 있는지 답한다. TogglePanel 의 auto
+// 경로가 패널을 새로 열려고 할 때만 묻는다 — 이미 패널이 있는 흔한 경우에는 비용이 없다.
+//
+// 표식이 없는 pane 의 줄은 비어 있다. 읽지 못하면 없는 것으로 본다(PanelDisabled 와 같다) — 그때는 창의 패널 끄기
+// 표식과 폭이 판단한다.
+func windowHoldsAOAttach(window string) bool {
+	out, err := runner.Output("tmux", "list-panes", "-t", window, "-F", "#{"+aoAttachOption+"}")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) != "" {
+			return true
+		}
+	}
+	return false
 }

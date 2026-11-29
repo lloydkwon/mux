@@ -623,6 +623,46 @@ func TestClaudePreviewSaysHerdrHoldsItAndOffersNoResume(t *testing.T) {
 	}
 }
 
+// 다른 tmux 서버 안에서 살아 있는 대화(부모 사슬로 가린 HeldBy)도 herdr 처럼 열지 않는다. 상태 줄은 이유를 앞에
+// 두고 어느 서버인지 말한다 — 68칸 팝업에서는 줄 끝이 잘린다. 미리보기는 누가 쥐었는지 말하고 resume 명령을
+// 싣지 않는다.
+func TestClaudeEnterRefusesAConversationInAnotherTmuxServer(t *testing.T) {
+	const by = "another tmux server (/tmp/tmux-1000/default)"
+	run := tmux.ClaudeRun{
+		Session:   tmux.Session{Name: "mux-plan", AIState: tmux.AIStateReady, AIPID: 1756628},
+		SessionID: "2f25378c",
+		CWD:       "/w/mux",
+		Elsewhere: true,
+		HeldBy:    by,
+	}
+	m, _ := claudeModelWith([]tmux.ClaudeRun{run})
+	updated, cmd := m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
+	got := updated.(Model)
+	if r := got.ResumeRequest(); r != nil {
+		t.Errorf("resume = %v, want none for a conversation another tmux server holds", r.Args)
+	}
+	if got.AttachName() != "" || cmd != nil {
+		t.Errorf("attach=%q cmd=%v, want mux to stay open", got.AttachName(), cmd != nil)
+	}
+	bar := ansi.Strip(got.extraBar())
+	if !strings.HasPrefix(strings.TrimSpace(bar), "held by "+by) {
+		t.Errorf("extra bar = %q, want it to start with %q", bar, "held by "+by)
+	}
+	if strings.Count(bar, "another tmux server") != 1 {
+		t.Errorf("extra bar = %q, want the holder named once", bar)
+	}
+
+	notice := elsewhereNotice(run, false)
+	if !strings.Contains(notice, "held by "+by) {
+		t.Errorf("preview does not say which server holds it:\n%s", notice)
+	}
+	for _, banned := range []string{"--resume", "--fork-session", "Enter starts it here"} {
+		if strings.Contains(notice, banned) {
+			t.Errorf("preview offers %q for a conversation another tmux server holds:\n%s", banned, notice)
+		}
+	}
+}
+
 // tmux 안에 이미 있으면 그 세션으로 간다 — herdr 거절이 tmux attach 보다 앞으로 오면 이것이 깨진다.
 func TestClaudeEnterStillGoesToAHerdrHeldConversationInTmux(t *testing.T) {
 	m, _ := claudeModelWith([]tmux.ClaudeRun{{

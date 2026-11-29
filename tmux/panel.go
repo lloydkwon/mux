@@ -61,11 +61,13 @@ const (
 // Terminal on the same session still sees it. Where that succeeds the panel
 // costs the VS Code window nothing and the stand-downs below do not apply.
 //
-// Otherwise the hook path stands down in four cases, none of them an error: the
+// Otherwise the hook path stands down in five cases, none of them an error: the
 // session carries a @project_dir tag (tmux-project opened it for a VS Code
 // window), the window is too narrow to spare the width, its session is only
-// being viewed from VS Code, or the user closed the panel here by hand.
-// Pressing the key passes auto=false and overrides all four — that is a
+// being viewed from VS Code, the user closed the panel here by hand, or a pane
+// in it runs `ao attach` (OpenAOAttach marks it). The last two are read even
+// where the window was fitted for VS Code.
+// Pressing the key passes auto=false and overrides all five — that is a
 // decision, not a default, and refusing it would leave no way to see the
 // panel at all.
 func TogglePanel(target string, auto bool) error {
@@ -117,7 +119,12 @@ func TogglePanel(target string, auto bool) error {
 	// Everything below only runs when a panel has to be created, so the common
 	// hook case — a window that already has one — costs two list-panes.
 
-	if auto && PanelDisabled(window) {
+	// An `ao attach` viewer (tmux/ao_attach.go) is the other window the hooks
+	// leave alone: a panel there keeps the session alive after ao attach ends
+	// and narrows AO's PTY. The pane's own mark is read as well as the window's
+	// @mux_panel_off, because the window mark alone was seen gone on a live
+	// server with the panel in (2026-11-29, docs/design/claude-mode.md).
+	if auto && (PanelDisabled(window) || windowHoldsAOAttach(window)) {
 		return nil
 	}
 

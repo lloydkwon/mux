@@ -734,19 +734,32 @@ rm -rf "$TD"
 # ── 22. AO 세션 화면에 붙는 세션의 모양 ─────────────────────────────────────────
 # docs/design/claude-mode.md «AO 대화는 ao attach 로 본다», tmux/ao_attach.go 의 OpenAOAttach. 세션은 여러 낱말 명령
 # `sh -c <글> sh <id>` 로 열고, 같은 명령 목록(«;»)에서 그 pane 에 표식(@mux_ao_attach, pane 옵션)을, 창에 패널 끄기
-# 표식을 단다. 다시 Enter 를 누르면 list-panes -a 로 그 표식을 찾는다 — 표식은 그 pane 에만 있어야 한다(다른 세션,
-# 같은 창에 나중에 연 pane 에는 없다). pane 이 하나뿐인 세션은 그 pane 이 끝나면 닫혀야 한다(2026-11-29, 3.8 실측).
+# 표식과 window-size latest 를 단다. 다시 Enter 를 누르면 list-panes -a 로 그 표식을 찾는다 — 표식은 그 pane 에만
+# 있어야 한다(다른 세션, 같은 창에 나중에 연 pane 에는 없다). 패널 훅(auto)은 창의 pane 마다 표식을 읽는다
+# (windowHoldsAOAttach — 표식 없는 pane 은 빈 줄). pane 이 하나뿐인 세션은 그 pane 이 끝나면 닫혀야 한다(2026-11-29,
+# 3.8 실측). after-new-session 훅은 같은 목록의 다음 명령보다 **먼저** 돈다 — 만들 때의 훅은 표식을 못 보고 창 폭
+# 80 만 본다(2026-11-29, 3.8 실측; 그래서 OpenAOAttach 는 -x 80 으로 연다).
 echo
 echo "AO 세션 화면에 붙는 세션의 모양 (docs/design/claude-mode.md)"
 t new-session -d -s aobase "sleep 300"
+HOOKOUT="${TMPDIR:-/tmp}/mux-assume-hook-$$"
+: >"$HOOKOUT"
+t set-hook -g after-new-session "run-shell \"'$TMUX_BIN' -L '$SOCKET' display-message -p -t '#{pane_id}' 'ao=[##{@mux_ao_attach}] off=[##{@mux_panel_off}] w=##{window_width}' >> '$HOOKOUT'\""
 t new-session -d -s ao-x-1 -x 80 -y 24 sh -c 'read -r _' sh x-1 ';' \
-	set-option -p -t "=ao-x-1:" @mux_ao_attach x-1 ';' set-option -w -t "=ao-x-1:" @mux_panel_off 1
+	set-option -p -t "=ao-x-1:" @mux_ao_attach x-1 ';' set-option -w -t "=ao-x-1:" @mux_panel_off 1 ';' \
+	set-option -w -t "=ao-x-1:" window-size latest
+t set-hook -gu after-new-session
+ok "after-new-session 훅은 같은 목록의 표식보다 먼저 돈다" "ao=[] off=[] w=80" "$(cat "$HOOKOUT")"
+rm -f "$HOOKOUT"
 LP=$(t -u list-panes -a -F '#{pane_dead} #{@mux_ao_attach} #{session_name}')
 ok "명령 목록의 표식이 새 pane 에 붙는다" "0 x-1 ao-x-1" "$(printf '%s\n' "$LP" | grep ' ao-x-1$')"
 ok "다른 세션의 pane 에는 표식이 없다(빈 칸)" "0  aobase" "$(printf '%s\n' "$LP" | grep ' aobase$')"
 ok "창에 패널 끄기 표식이 붙는다" "1" "$(t show-options -wqv -t "=ao-x-1:" @mux_panel_off)"
+ok "창의 window-size 가 latest 다" "latest" "$(t show-options -wqv -t "=ao-x-1:" window-size)"
 SP=$(t split-window -d -P -F '#{pane_id}' -t "=ao-x-1:" "sleep 300")
 ok "같은 창에 나중에 연 pane 은 표식을 물려받지 않는다" "" "$(t display-message -p -t "$SP" '#{@mux_ao_attach}')"
+AOW=$(t display-message -p -t "=ao-x-1:" '#{window_id}')
+ok "창의 pane 마다 표식을 읽는다(없는 pane 은 빈 줄)" "x-1|" "$(t list-panes -t "$AOW" -F '#{@mux_ao_attach}' | paste -sd '|')"
 t kill-pane -t "$SP"
 t send-keys -t "=ao-x-1:" Enter
 for _ in $(seq 20); do
@@ -755,6 +768,71 @@ for _ in $(seq 20); do
 done
 ok "pane 하나뿐인 세션은 그 pane 이 끝나면 닫힌다" "no" "$(t has-session -t "=ao-x-1" 2>/dev/null && echo yes || echo no)"
 t kill-session -t "=aobase" 2>/dev/null
+
+# 창 옵션 window-size latest 는 전역 manual 을 이겨, 창을 붙은 클라이언트 크기로 키운다. 창 옵션이 없으면 80x24 에
+# 머문다 — 그러면 ao attach 가 AO 의 PTY 를 80x24 로 붙잡는다. OpenAOAttach 가 창에 latest 를 다는 이유다
+# (2026-11-29, 3.8 실측). 클라이언트는 14절처럼 script(1) 로 붙인다. 높이 39 는 상태 줄 한 줄을 뺀 값이다.
+if command -v script >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
+	WSD=$(mktemp -d)
+	mkfifo "$WSD/in1" "$WSD/in2"
+	sleep 30 >"$WSD/in1" &
+	WSH1=$!
+	sleep 30 >"$WSD/in2" &
+	WSH2=$!
+	WSPREV=$(t show-options -gv window-size)
+	t set -g window-size manual
+	t new-session -d -s ws-latest -x 80 -y 24 "sleep 300" ';' set-option -w -t "=ws-latest:" window-size latest
+	t new-session -d -s ws-plain -x 80 -y 24 "sleep 300"
+	SHELL=/bin/sh script -qfc "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t =ws-latest" \
+		/dev/null <"$WSD/in1" >/dev/null 2>&1 &
+	WSC1=$!
+	SHELL=/bin/sh script -qfc "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t =ws-plain" \
+		/dev/null <"$WSD/in2" >/dev/null 2>&1 &
+	WSC2=$!
+	for _ in $(seq 1 30); do
+		[ "$(t list-clients -F x 2>/dev/null | wc -l)" -ge 2 ] && break
+		sleep 0.1
+	done
+	ok "클라이언트 둘이 script(1) 로 붙는다(창 크기 확인용)" "2" "$(t list-clients -F x 2>/dev/null | wc -l)"
+	WSGOT=""
+	for _ in $(seq 20); do
+		WSGOT=$(t display-message -p -t "=ws-latest:" '#{window_width}x#{window_height}')
+		[ "$WSGOT" = "200x39" ] && break
+		sleep 0.1
+	done
+	ok "전역 manual 에서도 창 옵션 latest 인 창은 클라이언트 크기를 따른다" "200x39" "$WSGOT"
+	ok "창 옵션이 없으면 전역 manual 이라 80x24 에 머문다" "80x24" "$(t display-message -p -t "=ws-plain:" '#{window_width}x#{window_height}')"
+	kill "$WSC1" "$WSC2" "$WSH1" "$WSH2" 2>/dev/null
+	wait "$WSC1" "$WSC2" "$WSH1" "$WSH2" 2>/dev/null
+	t kill-session -t "=ws-latest" 2>/dev/null
+	t kill-session -t "=ws-plain" 2>/dev/null
+	t set -g window-size "$WSPREV"
+	rm -rf "$WSD"
+fi
+
+# ── 23. 대화를 쥔 tmux 서버를 부모 사슬로 가리기 ────────────────────────────────
+# docs/design/claude-mode.md «다른 tmux 서버·herdr 안의 대화는 부모 사슬로 가린다», tmux/claude_holders.go. pane 의
+# 프로세스는 서버의 자식이라 부모 사슬을 올라가면 comm 이 «tmux: server» 인 서버를 만나고(서버 comm 은 10절), 그
+# pid 가 쓰는 서버의 #{pid} 인지로 «다른 서버» 를 가린다. 다른 서버의 이름은 그 pane 의 TMUX(«소켓,서버 pid,세션»)
+# 에서 읽는다(2026-11-29, 3.8 실측).
+echo
+echo "대화를 쥔 tmux 서버 (docs/design/claude-mode.md)"
+t new-session -d -s holder "sleep 300"
+HSRV=$(t display-message -p '#{pid}')
+HPANE=$(t display-message -p -t "=holder:" '#{pane_pid}')
+HPP=$(sed -E 's/^.*\) [A-Za-z] ([0-9]+) .*/\1/' "/proc/$HPANE/stat" 2>/dev/null)
+ok "pane 프로세스의 부모가 서버다" "$HSRV" "$HPP"
+HSOCK=$(t display-message -p '#{socket_path}')
+# 방금 fork 한 자식은 exec 전까지 서버의 환경을 보인다(17절의 폴더와 같은 경쟁) — 2초까지 다시 읽고, 그래도 아니면
+# 마지막 값으로 실패한다.
+HENV=""
+for _ in $(seq 20); do
+	HENV=$(tr '\0' '\n' <"/proc/$HPANE/environ" 2>/dev/null | grep '^TMUX=')
+	case "$HENV" in "TMUX=$HSOCK,$HSRV,"*) break ;; esac
+	sleep 0.1
+done
+okc "pane 의 TMUX 는 «소켓,서버 pid,…» 다" "TMUX=$HSOCK,$HSRV," "$HENV"
+t kill-session -t "=holder" 2>/dev/null
 
 echo
 if [ "$FAILED" -eq 0 ]; then

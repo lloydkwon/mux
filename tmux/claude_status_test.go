@@ -44,6 +44,7 @@ func withClaudeSessions(t *testing.T, files map[string]string, aliveFn func(int,
 	SetRunner(newMockRunner())
 
 	oldHome, oldAlive, oldUnder, oldTitleDir, oldAOID := homeDir, isAlive, pidInPane, workTitleDir, aoSessionIDOf
+	oldAncestors, oldTmuxEnv := procAncestors, tmuxEnvOf
 	homeDir = func() (string, error) { return home, nil }
 	workTitleDir = func() (string, error) { return filepath.Join(home, "work-titles"), nil }
 	isAlive = aliveFn
@@ -52,12 +53,17 @@ func withClaudeSessions(t *testing.T, files map[string]string, aliveFn func(int,
 	pidInPane = func(int, int) (bool, bool) { return false, false }
 	// AO 대화의 환경도 같은 이유로 읽지 않는다 — 기본은 «읽지 못함»(빈 값)이다.
 	aoSessionIDOf = func(int) string { return "" }
+	// 부모 사슬도 같다 — 기본은 «모른다»(nil)라 지금까지의 동작이고, 다른 tmux 서버·herdr 안의 대화를 보는 시험만
+	// 사슬을 준다. 진짜 /proc 을 읽게 두면 이 시험이 사용자의 tmux 안에서 돌 때 모든 대화가 «다른 서버» 가 된다.
+	procAncestors = func(int) []procLink { return nil }
+	tmuxEnvOf = func(int) string { return "" }
 	resetClaudeStatusCache()
 	resetClaudeRunCache()
 	resetWorkTitleCache()
 	defer func() {
 		runner = oldRunner
 		homeDir, isAlive, pidInPane, workTitleDir, aoSessionIDOf = oldHome, oldAlive, oldUnder, oldTitleDir, oldAOID
+		procAncestors, tmuxEnvOf = oldAncestors, oldTmuxEnv
 		resetClaudeStatusCache()
 		resetClaudeRunCache()
 		resetWorkTitleCache()
