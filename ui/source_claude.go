@@ -21,6 +21,9 @@ type claudeSource struct {
 	// from Update.
 	mu   sync.Mutex
 	runs []tmux.ClaudeRun
+	// aoAttach 는 PATH 의 ao 에 `ao attach` 가 있다는 뜻이다. cmd/mux 가 켤 때 한 번 묻고(tmux.AOAttachAvailable)
+	// 만든 뒤로 바뀌지 않는다. 제로값 false 가 예전 동작(AO 대화는 거절)이라 go test ./ui 는 진짜 ao 를 부르지 않는다.
+	aoAttach bool
 }
 
 func (c *claudeSource) Sessions() ([]tmux.Session, error) {
@@ -69,7 +72,7 @@ func (c *claudeSource) Capture(key previewKey) (string, error) {
 	if target := tmux.ClaudePaneTarget(r); target != "" {
 		return tmux.CapturePaneTarget(target)
 	}
-	return elsewhereNotice(r), nil
+	return elsewhereNotice(r, c.aoAttach), nil
 }
 
 // elsewhereNotice explains a conversation mux cannot show, and what enter will
@@ -79,9 +82,11 @@ func (c *claudeSource) Capture(key previewKey) (string, error) {
 // cannot carry: an idle conversation is resumed under its own id, which is what
 // lets the two copies collapse back into one row afterwards, while one that is
 // actively working is forked so the two never interleave.
-func elsewhereNotice(r tmux.ClaudeRun) string {
+//
+// aoAttach 는 claudeSource.aoAttach 다 — AO 대화에서 Enter 가 붙을 수 있는지가 그것에 달렸다.
+func elsewhereNotice(r tmux.ClaudeRun, aoAttach bool) string {
 	if r.AOManaged {
-		return aoManagedNotice(r)
+		return aoManagedNotice(r, aoAttach)
 	}
 	if r.HeldBy != "" {
 		return heldNotice(r)
@@ -116,20 +121,49 @@ func writeRunFacts(b *strings.Builder, r tmux.ClaudeRun) {
 	}
 }
 
-// aoManagedRefusal 은 AO 가 관리하는 대화에서 Enter 를 눌렀을 때 상태 줄에 뜬다.
-const aoManagedRefusal = "managed by Agent Orchestrator — not opened here, AO still drives it"
+// canAOAttach 는 AO 대화에서 Enter 가 그 AO 세션 화면에 붙을 수 있는지 답한다 — ao attach 가 있고, AO 세션 id 를
+// 읽었을 때다. 미리보기·거절·Activate 가 같은 답을 쓴다.
+func canAOAttach(r tmux.ClaudeRun, aoAttach bool) bool { return aoAttach && r.AOSessionID != "" }
+
+// aoManagedRefusal 은 AO 가 관리하는 대화에서 붙을 수 없을 때 Enter 를 누르면 상태 줄에 뜬다.
+// 무엇이 없어서 못 붙는지 말한다 — ao attach 가 없는지, 그 대화의 AO 세션 id 를 못 읽었는지. 이유를 앞에 둔다:
+// 좁은 팝업(68칸)에서는 줄 끝이 잘린다.
+func aoManagedRefusal(aoAttach bool) string {
+	if !aoAttach {
+		return "managed by Agent Orchestrator — viewing it needs ao attach, not opened here"
+	}
+	return "managed by Agent Orchestrator — no AO session id to attach to, not opened here"
+}
 
 // aoManagedNotice 는 Agent Orchestrator(AO)가 관리하는 tmux 밖 대화의 미리보기다.
 //
-// claude --resume 명령을 싣지 않는다. 이 칸은 Enter 가 하는 일을 적는 자리이고,
-// 여기서 Enter 는 아무것도 시작하지 않는다 — 명령을 보이면 손으로 치라는 권유가 된다.
-func aoManagedNotice(r tmux.ClaudeRun) string {
+// claude --resume 명령은 어느 경우에도 싣지 않는다 — 여기서 Enter 는 대화를 시작하지 않고, 명령을 보이면 손으로
+// 치라는 권유가 된다. 붙을 수 있으면 Enter 가 실제로 하는 일(ao attach <id>)을 적는다. 그것은 대화의 둘째 사본이
+// 아니라 AO 가 몰고 있는 바로 그 터미널을 보는 것이다.
+func aoManagedNotice(r tmux.ClaudeRun, aoAttach bool) string {
 	var b strings.Builder
 	b.WriteString("This conversation is managed by Agent Orchestrator (AO).\n\n")
 	writeRunFacts(&b, r)
+	if r.AOSessionID != "" {
+		b.WriteString("  AO session " + r.AOSessionID + "\n")
+	}
+	if canAOAttach(r, aoAttach) {
+		b.WriteString("\nEnter opens AO's own screen for it in tmux with:\n\n")
+		b.WriteString("  ao attach " + r.AOSessionID + "\n")
+		b.WriteString("\nAO keeps driving the conversation — this is a view of the terminal\n")
+		b.WriteString("AO runs it in, not a second copy. While you are attached, that\n")
+		b.WriteString("terminal takes your terminal's size. Ctrl-] detaches and closes it.\n")
+		return b.String()
+	}
 	b.WriteString("\nEnter does not open it here. AO keeps sending its next message\n")
 	b.WriteString("to the process already holding it, so a copy started here would\n")
 	b.WriteString("hold the same conversation id as the one AO is driving.\n")
+	if !aoAttach {
+		b.WriteString("\nViewing AO's screen for it from here needs an ao with `ao attach`.\n")
+	} else {
+		b.WriteString("\nao attach is there, but this process carries no AO session id\n")
+		b.WriteString("(AO_SESSION_ID could not be read), so there is nothing to attach to.\n")
+	}
 	return b.String()
 }
 
@@ -172,13 +206,15 @@ func heldNotice(r tmux.ClaudeRun) string {
 // The exception is a conversation something else is *actively working in*.
 // There the two would genuinely interleave, so that one forks instead.
 //
-// AO 가 관리하는 대화는 tmux 밖이면 거절한다 — resume 도 포크도 하지 않는다. 그래서
-// 이 검사는 포크 판단보다 앞에 있다. tmux 안에 있으면 위의 첫 분기로 그 세션에 간다:
-// 이미 열린 것을 보러 가는 일은 아무것도 시작하지 않는다. herdr 가 쥔 대화(HeldBy)도 같다.
-func (c *claudeSource) Activate(session string) (previewKey, *resumeRequest, string, bool) {
+// AO 가 관리하는 대화는 tmux 밖이면 resume 도 포크도 하지 않는다. 그래서 이 검사는 포크
+// 판단보다 앞에 있다. `ao attach` 가 있고 AO 세션 id 를 읽었으면 그 AO 세션의 화면에 붙고
+// (aoAttachRequest — 세션을 찾거나 만드는 것은 cmd/mux), 아니면 거절한다. tmux 안에 있으면 위의
+// 첫 분기로 그 세션에 간다: 이미 열린 것을 보러 가는 일은 아무것도 시작하지 않는다. herdr 가 쥔
+// 대화(HeldBy)는 거절뿐이다.
+func (c *claudeSource) Activate(session string) (activation, bool) {
 	r, ok := c.find(session)
 	if !ok {
-		return previewKey{}, nil, "", false
+		return activation{}, false
 	}
 	if r.TmuxSession != "" {
 		// The session, not the pane. AttachToSession addresses windows and
@@ -186,25 +222,28 @@ func (c *claudeSource) Activate(session string) (previewKey, *resumeRequest, str
 		// pane holding the conversation is the active one in all but the
 		// contrived case — landing in the session is the answer that needs no
 		// translation.
-		return previewKey{session: r.TmuxSession, window: -1, pane: -1}, nil, "", true
+		return activation{attach: previewKey{session: r.TmuxSession, window: -1, pane: -1}}, true
 	}
 	if r.AOManaged {
-		return previewKey{}, nil, aoManagedRefusal, false
+		if canAOAttach(r, c.aoAttach) {
+			return activation{aoAttach: &aoAttachRequest{AOSession: r.AOSessionID, Dir: r.CWD}}, true
+		}
+		return activation{refusal: aoManagedRefusal(c.aoAttach)}, false
 	}
 	if r.HeldBy != "" {
-		return previewKey{}, nil, heldRefusal(r), false
+		return activation{refusal: heldRefusal(r)}, false
 	}
 	name := tmux.SafeSessionName(r.Session.Name)
 	if name == "" || r.CWD == "" || r.SessionID == "" {
-		return previewKey{}, nil, "", false
+		return activation{}, false
 	}
 	fork := tmux.ClaudeBusyElsewhere(r)
-	return previewKey{}, &resumeRequest{
+	return activation{resume: &resumeRequest{
 		Name:   name,
 		Dir:    r.CWD,
 		Args:   append([]string{"claude"}, tmux.ClaudeResumeArgs(r.SessionID, fork)...),
 		Forked: fork,
-	}, "", true
+	}}, true
 }
 
 func (*claudeSource) Title(rows int) string {
@@ -226,12 +265,15 @@ func (*claudeSource) Bar() string {
 //
 // It skips NewModel for the reason NewHerdrModel does: the @project_dir filter
 // seed is a tmux answer that matches no row here.
-func NewClaudeModel() Model {
+//
+// aoAttach 는 PATH 의 ao 에 `ao attach` 가 있는지다(cmd/mux 가 tmux.AOAttachAvailable 로 한 번 묻는다). 참이면
+// AO 가 관리하는 대화의 Enter 가 그 AO 세션 화면에 붙고, 거짓이면 지금처럼 거절한다.
+func NewClaudeModel(aoAttach bool) Model {
 	prefs, err := loadPreferences()
 	return Model{
 		tree:  newTreeState(),
 		prefs: prefs,
 		err:   err,
-		src:   &claudeSource{},
+		src:   &claudeSource{aoAttach: aoAttach},
 	}
 }

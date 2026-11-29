@@ -56,6 +56,10 @@ type ClaudeRun struct {
 	// 프로세스에 다음 메시지를 계속 보내므로, 입양도 Enter 의 resume 도 같은 id 를
 	// 두 프로세스가 잡게 만든다(이슈 #1). 판정은 scanClaudeRuns 가 한다.
 	AOManaged bool
+	// AOSessionID 는 AO 가 관리하는 대화에서, 그 대화를 몰고 있는 AO 세션의 id 다 — `ao attach` 가 받는 값.
+	// Claude 프로세스의 환경(AO_SESSION_ID)에서 AO 대화에 대해서만 읽고(scanClaudeRuns), 모양을 검사한다
+	// (validAOSessionID). 읽지 못하면(Linux 가 아님, 프로세스가 사라짐, 이상한 값) 빈 값이고 Enter 는 거절한다.
+	AOSessionID string
 	// HeldBy 는 tmux 밖의 무엇이 이 대화를 쥐고 몰고 있다는 뜻이고, 그 이름이다("herdr"). 빈 값이면 아무도 쥐지
 	// 않았다. AO 와 같은 이유로 입양도 Enter 의 resume 도 하지 않는다 — herdr-loop 는 idle 인 실행세션에
 	// `herdr agent prompt` 로 다음 지시를 넣는다. 판정은 scanClaudeRuns 가 externalHolds 로 한다.
@@ -244,6 +248,10 @@ func scanClaudeRuns() []ClaudeRun {
 			continue
 		}
 		run.AOManaged = underAnyRoot(run.CWD, aoRoots)
+		if run.AOManaged {
+			// AO 대화에 대해서만 환경을 읽는다 — 그 수만큼 작은 파일 하나씩이다. 판정(AOManaged)은 여전히 cwd 다.
+			run.AOSessionID = validAOSessionID(aoSessionIDOf(run.Session.AIPID))
+		}
 		if held, unsure := holds.heldBy(run); held {
 			run.HeldBy, run.HeldUnsure = holds.By, unsure
 		}

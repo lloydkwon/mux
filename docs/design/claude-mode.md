@@ -1,6 +1,6 @@
 # `mux --claude` — 대화를 행으로
 
-> 관련 코드: tmux/claude_sessions.go, ui/source_claude.go, cmd/mux (adoptClaudeSessions)
+> 관련 코드: tmux/claude_sessions.go, tmux/ao_attach.go, ui/source_claude.go, cmd/mux (adoptClaudeSessions, runTUI 의 AOAttachRequest 분기)
 >
 > 원래 루트 `CLAUDE.md` 의 절이었다(2026-10-14 분리, 본문은 그대로). 본문의 «이 파일»·«위/아래 절»은 `docs/design/` 의 다른 문서일 수 있다 — 색인은 `docs/design/README.md`.
 
@@ -97,7 +97,8 @@ mock runner 가 없어 Update 에서 tmux 를 만지면 `go test ./ui` 가 개�
 **판정은 cwd 다** — AO 데이터 폴더 아래인가(`ClaudeRun.AOManaged`). 상태 파일의
 `entrypoint` 로는 못 가른다: 워커가 `cli` 였다(오케스트레이터는 `sdk-ts`). `/proc/<pid>/environ`
 의 AO 변수나 부모 프로세스 이름으로 가르는 안은 버렸다 — Linux 전용이고, 대화마다 파일을
-하나 더 읽으며, 권한에 따라 못 읽는다.
+하나 더 읽으며, 권한에 따라 못 읽는다. (붙을 AO 세션 id 는 이 판정이 끝난 AO 대화에 대해서만
+environ 에서 읽는다 — 아래 «AO 대화는 `ao attach` 로 본다». 거기서는 못 읽으면 붙지 못할 뿐이다.)
 
 **뿌리는 합집합이다.** 기본값 `~/.ao/data`(`homeDir()` 로 구해 테스트의 임시 home 을
 따른다)와 절대 경로일 때의 `AO_DATA_DIR`. `AO_DATA_DIR` 가 기본값을 대체하지 않는 것은
@@ -119,8 +120,9 @@ mock runner 가 없어 Update 에서 tmux 를 만지면 `go test ./ui` 가 개�
 
 **목록에서 숨기지 않는다.** 돌고 있는 대화를 보여 주는 유일한 목록이다. 대신 미리보기가
 «AO 가 관리하는 대화라서 여기서 열지 않는다» 고 말하고, `claude --resume …` 명령은 싣지 않는다
-— 그 칸은 Enter 가 하는 일을 적는 자리라 명령을 보이면 손으로 치라는 권유가 된다. Enter 는
-상태 줄(`notice`)에 이유를 남기고 mux 를 닫지 않는다. 작업 중인 AO 대화도 포크하지 않는다 —
+— 그 칸은 Enter 가 하는 일을 적는 자리라 명령을 보이면 손으로 치라는 권유가 된다. `ao attach` 로
+붙을 수 없으면 Enter 는 상태 줄(`notice`)에 이유를 남기고 mux 를 닫지 않는다(붙을 수 있을 때는 아래
+절). 작업 중인 AO 대화도 포크하지 않는다 —
 포크는 id 가 달라 원래 프로세스와 충돌하지 않지만 AO 가 쓰는 worktree 에서 둘째 Claude 가 돈다.
 `cmd/mux` 는 건너뛴 수를 찍지 않는다(«만들 게 없으면 한 마디도 하지 않는다»). 이미 잘못
 입양되어 tmux 에 떠 있는 AO 대화는 그대로 그 세션으로 간다 — 닫는 일은 사용자 몫이다.
@@ -129,6 +131,78 @@ mock runner 가 없어 Update 에서 tmux 를 만지면 `go test ./ui` 가 개�
 `AO_DATA_DIR`, 둘의 합집합, 형제 접두어, 평범한 폴더, 심링크 뿌리, 상대 경로·`/` 무시),
 `TestAdoptClaudeSessionsLeavesAOManagedAlone`, `TestClaudeEnterRefusesAnAOManagedConversation`,
 `TestClaudePreviewSaysAOManagedAndOffersNoResume`, `TestClaudeEnterStillGoesToAnAOManagedConversationInTmux`.
+
+### AO 대화는 `ao attach` 로 본다
+
+**대화를 여는 것이 아니라 AO 의 터미널에 붙는다.** AO 의 터미널 모드 세션(오케스트레이터·워커)은 AO 의
+pty-host 에서 도는 Claude Code TUI 다. 위 절대로 그 대화를 여기서 다시 열면(`claude --resume`) 같은 id 를 두
+프로세스가 잡아 대화가 갈라진다. `ao attach <AO 세션 id>`(LADO 이슈 #24 로 잡힌 명령)는 그 pty 의 화면에 붙는
+것이라 프로세스가 하나뿐이다. 그 명령이 약속하는 것(이슈 #24 의 수용 기준): `Ctrl-]` 로 떨어지면 0, 세션
+터미널이 끝나도 0, 채팅 모드·끝난·없는 세션과 표준 입력이 터미널이 아닐 때는 이유를 말하고 0 이 아닌 코드.
+LADO 모드 프로젝트의 워커는 저절로 보기 전용이다. **붙어 있는 동안 AO 의 PTY 크기는 그 터미널을 따른다**
+(데스크톱 앱은 줄여 그린다). 2026-11-29 현재 이 기계의 ao 에는 attach 가 없다(`ao attach --help` 가
+«unknown command "attach"» 와 함께 1) — 그래서 지금은 위 절의 거절이 그대로이고, ao 가 attach 를 갖추는 날
+mux 를 고치지 않고 켜진다.
+
+**쓸 수 있는지는 켤 때 한 번 묻는다.** `ao attach --help` 가 0 으로 끝나면 있다(`tmux.AOAttachAvailable`,
+러너를 거치고 3초 제한, 이 기계에서 6ms). `cmd/mux` 의 `--claude` 갈래가 한 번 묻고 `ui.NewClaudeModel(aoAttach)`
+에 넣는다 — 틱 경로에서 프로세스를 띄우지 않고, `ui` 에는 목 러너가 없다. 제로값 false 가 예전 동작이라
+`go test ./ui` 는 진짜 ao 를 부르지 않는다. 목록을 연 뒤에 ao 를 바꿨으면 mux 를 다시 열어야 한다.
+
+**AO 세션 id 는 그 Claude 프로세스의 환경에 있다.** `AO_SESSION_ID`(2026-11-29 실측: 오케스트레이터 pid 2183453 의
+`/proc/<pid>/environ` 에 `agent-orchestrator-fork-1`, 다른 둘도 `water_ai-4`·`agent-orchestrator-fork-17`). 채팅 모드
+AO 세션은 `~/.claude/sessions/` 에 나타나지 않아 행이 없다. 스캔(`scanClaudeRuns`, 1초 TTL)이 **AO 대화에
+대해서만** 읽어 `ClaudeRun.AOSessionID` 에 싣는다. 판정에 environ 을 버린 이유(Linux 전용, 파일 하나, 권한)는
+여기서는 비용이 작다 — AO 행만 읽고, 못 읽으면(다른 OS, 프로세스 없음) 빈 값이라 지금처럼 거절할 뿐이다.
+값은 모양을 검사한다(`validAOSessionID`: 첫 글자 영문자·숫자, 나머지 영문자·숫자·`-`·`_`·`.`, 128자까지).
+tmux 명령줄과 `ao attach` 의 인자로 가는 값이라 `-` 머리·공백·`;`·`#`·따옴표를 들이지 않는다. 시험의 이음새는
+`aoSessionIDOf` 이고, `withClaudeSessions` 가 기본을 «못 읽음» 으로 바꿔 둔다.
+
+**Enter 의 갈래.** tmux 안에 있으면 그 세션으로 간다(그대로). 밖이면 `ao attach` 가 있고 id 를 읽었을 때만
+`aoAttachRequest{AOSession, Dir}` 를 세우고 `tea.Quit` 한다. 둘 중 하나가 없으면 거절하고 상태 줄이 어느 쪽인지
+말한다(«viewing it needs ao attach» / «no AO session id to attach to», 이유를 앞에 둔다 — 68칸 팝업에서는 줄 끝이 잘린다). 미리보기도 같은 갈래로, 붙을 수 있으면
+Enter 가 칠 명령(`ao attach <id>`)과 «AO 가 계속 몬다, 둘째 사본이 아니다, 붙어 있는 동안 크기를 따른다, `Ctrl-]`
+로 떨어진다» 를 적고, 없으면 위 절의 설명에 무엇이 있어야 붙는지 한 줄을 더한다.
+
+**`resumeRequest` 를 다시 쓰지 않는다.** 그것을 소비하는 `cmd/mux` 는 늘 새 세션을 만들고 이름이 겹치면 `-2` 를
+붙인다(`CreateSessionWithCommand`) — 겹치는 것은 다른 대화라서 맞는 답이다. 여기서는 같은 AO 세션을 보는 세션이
+이미 있으면 그리로 가야 하고, 명령도 `ui` 가 아니라 `tmux` 가 짓는다. `Forked`·`Args` 는 뜻이 없다. 그래서 요청이
+따로이고(`Model.AOAttachRequest`), `Activate` 는 세 답을 담는 `activation` 을 돌려준다.
+
+**세션은 `tmux.OpenAOAttach` 가 찾거나 만든다**(TUI 가 끝난 뒤 `cmd/mux` 에서).
+- 이름은 `ao-<SafeSessionName(id)>` 이다. 명령은 `sh -c '<글>' sh <id>` 이고 글에 사람이 쓴 글이 없다. `ao attach "$1"` 이
+  0 이 아닌 코드로 끝나면 이유(ao 가 찍은 것)를 보인 채 «Press Enter to close» 로 기다리고, 0 이면 그냥 끝나 pane 이
+  닫힌다. ao 는 mux 의 PATH 로 찾는다 — new-session 은 부른 쪽의 PATH 를 넘긴다(tmux-assumptions 20·21절, e2e 의
+  가짜 ao 는 TUI 의 PATH 에만 있다).
+- **이미 그 id 를 보는 세션이 있으면 그리로 간다.** 둘째 ao attach 는 AO 의 PTY 크기를 두 터미널이 다투게 만든다.
+  찾는 열쇠는 이름이 아니라 **pane 의 표식** `@mux_ao_attach=<id>`(pane 옵션)이고, 살아 있는(`pane_dead` 0) pane 만 친다.
+  이름으로 찾으면 재부팅 뒤 틀린다: resurrect 는 사용자 옵션을 저장하지 않고(`tmux/panel.go` 의 `panelTitle` 주석),
+  이 사용자의 `@resurrect-processes` 에 ao 가 없어서, 저장 때 살아 있던 `ao-<id>` 는 옛 화면이 그려진 맨 셸로
+  돌아온다. 그리로 가면 멈춘 AO 화면을 보게 된다. 그때는 `-2` 로 새로 만들고, 남은 셸은 사용자 몫이다.
+- **패널을 붙이지 않는다.** 패널이 붙으면 ao attach pane 이 닫혀도 패널이 남아 세션이 살아 있고(다음 Enter 가
+  패널뿐인 창으로 간다), AO 의 PTY 도 패널 폭만큼 좁아진다. 만들 때의 `after-new-session` 훅은 창 폭으로 피하고
+  (80x24 — 패널 기준 140 아래, `mux task` 의 120 과 같은 수), 클라이언트가 들어올 때의 훅은 창의 `@mux_panel_off`
+  가 막는다. 표식 둘은 new-session 과 **한 명령 목록**이라 클라이언트가 붙기 전에 달린다. 실측(2026-11-29): 패널
+  끄기 표식을 뺀 빌드로 e2e 를 돌리자 그 세션의 pane 이 2 가 되고 ao attach 가 끝나도 세션이 닫히지 않았다.
+  손으로 패널을 열면(`prefix + a`) 그 세션은 ao attach 가 끝나도 남고, 다음 Enter 는 살아 있는 표식이 없어 `-2` 를 만든다.
+- `Ctrl-]` 로 떨어져 세션이 닫히면 클라이언트가 어디로 갈지는 tmux 의 `detach-on-destroy` 가 정한다(이 사용자는 off —
+  다른 세션으로 간다. 기본값 on 이면 클라이언트가 떨어진다).
+- attach 가 실패하면(`switch-client` 할 클라이언트가 없는 드문 경우) 만든 세션은 뒤에 남아 AO 의 PTY 를 80x24 로
+  붙잡는다. 닫는 일은 하지 않는다 — 세션을 죽이는 길을 하나 더 만들 만한 경우가 아니다.
+
+**입양은 계속 AO 행을 건너뛴다.** `ao attach` 가 있어도 `AdoptableRuns` 는 그대로다 — 뒤에서 도는 ao attach 는
+아무도 보지 않는 80x24 로 AO 의 PTY 크기를 붙잡아 데스크톱 화면을 계속 줄여 놓는다. Enter 를 눌렀을 때만 연다.
+
+지키는 테스트: `TestEnvValueReadsOneVariableFromEnviron`, `TestValidAOSessionIDKeepsOnlyPlainIDs`,
+`TestScanReadsAOSessionIDOnlyForAOConversations`, `TestAOAttachAvailableAsksAOAttachHelp`,
+`TestOpenAOAttachCreatesTheViewerSession`, `TestOpenAOAttachGoesToTheLiveViewer`,
+`TestOpenAOAttachSkipsASessionThatIsNotItsViewer`, `TestOpenAOAttachRefusesABadID`,
+`TestOpenAOAttachDropsADirectoryEndingInSemicolon`(tmux 는 «;» 로 끝나는 인자를 명령 구분으로 읽는다),
+`TestAOAttachScriptWaitsOnlyOnFailure`(진짜 sh 와 가짜 ao), `TestClaudeEnterAttachesToTheAOSessionWhenAOAttachIsThere`,
+`TestClaudeEnterRefusesAnAOConversationItCannotAttachTo`, `TestClaudePreviewSaysEnterAttachesWithAOAttach`,
+`TestClaudePreviewSaysWhatAttachingNeeds`, `TestAdoptClaudeSessionsLeavesAOManagedAlone`(id 를 읽어도 입양하지 않는다),
+e2e `TestClaudeModeAttachesToAnAOSession`(가짜 ao — 켤 때 묻는 한 줄과 OpenAOAttach 를 잇는 cmd/mux 는 단위 시험이
+못 잡는다), `scripts/tmux-assumptions.sh` 22절.
 
 ### herdr 가 쥔 대화도 입양도 Enter resume 도 하지 않는다
 
@@ -182,12 +256,13 @@ mock runner 가 없어 Update 에서 tmux 를 만지면 `go test ./ui` 가 개�
   예외는 `ClaudeBusyElsewhere` — 다른 데서 «지금 작업 중»인 대화뿐이고, 거기서만
   포크한다. 살아 있다는 것만으로는 부족하다: 위험한 것은 살아 있는 사본이 아니라
   «쓰고 있는» 사본이다.
-- 단, AO 가 관리하는 대화(`AOManaged`)는 → **열지 않는다.** resume 도 포크도 하지 않고,
-  `Activate` 가 돌려준 거절 사유를 `activateCurrent` 가 상태 줄에 싣는다(위 절 참조).
+- 단, AO 가 관리하는 대화(`AOManaged`)는 → **대화를 열지 않는다.** resume 도 포크도 하지 않는다.
+  `ao attach` 가 있고 AO 세션 id 를 읽었으면 그 AO 세션의 화면에 붙고(`aoAttachRequest`), 아니면
+  `Activate` 가 돌려준 거절 사유를 `activateCurrent` 가 상태 줄에 싣는다(위 두 절 참조).
   포크 판단보다 앞이고, tmux attach 보다 뒤다.
 
 세션을 만드는 것과 붙는 것은 둘 다 **Bubble Tea 루프 밖**에서 일어난다. `Update` 는
-`resumeTarget` 을 세우고 `tea.Quit` 할 뿐이고, `cmd/mux` 가 그것을 본다 — `attachTarget`
+`resumeTarget`(AO 대화면 `aoAttachTarget`)을 세우고 `tea.Quit` 할 뿐이고, `cmd/mux` 가 그것을 본다 — `attachTarget`
 이 늘 그래 왔던 것과 같은 이유다.
 
 **오른쪽 칸을 비워 두는 것이 첫 버전이었고 틀렸다.** 열 중 일곱이 tmux 밖이라 목록이

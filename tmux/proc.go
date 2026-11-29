@@ -130,13 +130,7 @@ func procEnvValue(pid int, name string) string {
 	if err != nil {
 		return ""
 	}
-	prefix := name + "="
-	for _, entry := range bytes.Split(data, []byte{0}) {
-		if s := string(entry); strings.HasPrefix(s, prefix) {
-			return strings.TrimPrefix(s, prefix)
-		}
-	}
-	return ""
+	return envValue(data, name)
 }
 
 // processCwd returns pid's current working directory, or "" where /proc is

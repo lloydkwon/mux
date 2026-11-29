@@ -6,6 +6,7 @@
 |---|---|
 | `runRoot`, `runTUI` (attach·팝업 bootstrap·detach) | bootstrap.md, tui.md |
 | `adoptClaudeSessions`, `--claude` 갈래의 `tmux.SetExternalHolds(herdr.ClaudeHolds)` | claude-mode.md |
+| `--claude` 갈래의 `tmux.AOAttachAvailable`, `runTUI` 의 `AOAttachRequest` 분기 | claude-mode.md «AO 대화는 `ao attach` 로 본다» |
 | `runTUI` 의 `UnparkRequest` 분기 (보관함 복원) | park.md |
 | `runTUI` 의 `NewSessionRequest` 분기 (New worktree) | worktree.md |
 | `reviveAndRemember` | revive.md |

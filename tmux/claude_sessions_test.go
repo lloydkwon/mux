@@ -510,6 +510,9 @@ func TestAdoptClaudeSessionsLeavesAOManagedAlone(t *testing.T) {
 			t.Fatalf("homeDir: %v", err)
 		}
 		aoCWD := filepath.Join(home, ".ao", "data", "worktrees", "mux", "feat-x")
+		// AO 세션 id 를 읽을 수 있어도(ao attach 로 붙을 수 있어도) 입양하지 않는다 — 뒤에서 도는 ao attach 는
+		// AO 의 PTY 크기를 붙잡아 데스크톱 화면을 줄여 놓는다.
+		aoSessionIDOf = func(int) string { return "mux-7" }
 		content := runFile(1, "sid-ao", aoCWD, "idle", "ao-worker", "", 1000, 3000)
 		if err := os.WriteFile(filepath.Join(home, claudeDir, sessionsDir, "ao.json"), []byte(content), 0o600); err != nil {
 			t.Fatalf("write state file: %v", err)

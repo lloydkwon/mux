@@ -89,7 +89,10 @@ type Model struct {
 	// resumeTarget is the other way a row can be committed: nothing in tmux
 	// holds it, so cmd/mux has to make somewhere for it to go before attaching.
 	// nil is the ordinary case.
-	resumeTarget    *resumeRequest
+	resumeTarget *resumeRequest
+	// aoAttachTarget 은 AO 가 관리하는 대화를 고른 셋째 길이다: 대화를 여기서 열지 않고, 그 대화를 몰고 있는 AO
+	// 세션의 화면에 `ao attach` 로 붙는 세션을 cmd/mux 가 찾거나 만든다. nil 이 보통이다.
+	aoAttachTarget  *aoAttachRequest
 	detachRequested bool             // set when New shell is selected from inside tmux
 	landed          bool             // the first session list has arrived and the cursor was placed
 	lastClick       clickMark        // for telling a double click from two clicks
@@ -659,16 +662,16 @@ func (m Model) activateCurrent() (tea.Model, tea.Cmd) {
 		if it.session == nil {
 			return m, nil
 		}
-		attach, resume, refusal, ok := a.Activate(it.session.Name)
+		act, ok := a.Activate(it.session.Name)
 		if !ok {
 			// 이유가 있는 거절은 상태 줄에 남긴다. 아무 말 없이 돌아오면 Enter 가
 			// 고장 난 것으로 읽힌다. mux 는 닫지 않는다.
-			if refusal != "" {
-				m.notice = refusal
+			if act.refusal != "" {
+				m.notice = act.refusal
 			}
 			return m, nil
 		}
-		m.attachTarget, m.resumeTarget = attach, resume
+		m.attachTarget, m.resumeTarget, m.aoAttachTarget = act.attach, act.resume, act.aoAttach
 		return m, tea.Quit
 	}
 	switch it.kind {
@@ -1241,6 +1244,9 @@ func (m Model) writesBlocked() bool { return m.src != nil }
 
 // ResumeRequest reports the conversation to start after the TUI exits, or nil.
 func (m Model) ResumeRequest() *resumeRequest { return m.resumeTarget }
+
+// AOAttachRequest 는 TUI 가 끝난 뒤 cmd/mux 가 붙을 AO 세션 화면이다. 없으면 nil 이다.
+func (m Model) AOAttachRequest() *aoAttachRequest { return m.aoAttachTarget }
 
 func (m Model) DetachRequested() bool {
 	return m.detachRequested

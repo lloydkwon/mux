@@ -74,7 +74,9 @@ Running Claude in one session, Codex in another, and a dev server in a third? Sw
   gets picked up in mux. The exception is a conversation whose directory is
   under the Agent Orchestrator (AO) data folder (`~/.ao/data` and
   `AO_DATA_DIR`): AO keeps driving it, so it is neither adopted nor resumed by
-  enter, and the preview and the status line say why.
+  enter. When your `ao` has `ao attach`, enter instead opens AO's own screen for
+  that conversation in a tmux session (`ao attach <AO session id>`, `Ctrl-]`
+  detaches); otherwise the preview and the status line say why it stays closed.
 - **`mux --herdr` lists [herdr](https://herdr.dev) workspaces instead** — if
   your sessions have moved to herdr, the same screen still works: workspaces
   become rows, the agents inside them become the rows underneath, and the

@@ -1,0 +1,144 @@
+package tmux
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// AO(Agent Orchestrator)가 관리하는 대화를 `mux --claude` 에서 Enter 로 볼 수 있게 하는 길이다. 대화를 여기서
+// 다시 여는 것(claude --resume)이 아니라, 그 대화를 몰고 있는 AO 세션의 터미널 화면에 `ao attach <AO 세션 id>`
+// 로 붙는 tmux 세션을 연다. 설계 이유는 docs/design/claude-mode.md «AO 대화는 ao attach 로 본다».
+
+// aoSessionIDEnv 는 AO 가 자기 세션에서 띄운 프로세스에 주는 환경 변수다. 그 값이 `ao attach` 가 받는 id 다
+// (2026-11-29 이 기계 실측: 오케스트레이터 Claude 의 /proc/<pid>/environ 에 AO_SESSION_ID=agent-orchestrator-fork-1).
+const aoSessionIDEnv = "AO_SESSION_ID"
+
+// aoSessionIDOf 는 pid 의 AO 세션 id 를 읽는다. /proc 이 없거나(Linux 가 아님) 프로세스가 사라졌으면 빈 값이다.
+// 시험은 이것을 바꾼다 — 진짜 /proc 을 읽으면 픽스처의 낮은 pid 가 이 기계에 실제로 있어 답이 기계마다 달라진다.
+var aoSessionIDOf = func(pid int) string { return procEnvValue(pid, aoSessionIDEnv) }
+
+// aoSessionIDMax 는 받아들이는 AO 세션 id 의 최대 길이다. AO 의 id 는 «<프로젝트>-<번호>» 꼴이다.
+const aoSessionIDMax = 128
+
+// envValue 는 /proc/<pid>/environ 꼴(NUL 로 나뉜 «이름=값»)에서 name 의 값을 돌려준다. 이름은 통째로 같아야 한다.
+func envValue(environ []byte, name string) string {
+	prefix := name + "="
+	for _, entry := range bytes.Split(environ, []byte{0}) {
+		if s := string(entry); strings.HasPrefix(s, prefix) {
+			return strings.TrimPrefix(s, prefix)
+		}
+	}
+	return ""
+}
+
+// validAOSessionID 는 id 가 평범한 모양일 때만 그대로, 아니면 빈 값을 돌려준다.
+//
+// 이 값은 tmux 명령줄과 `ao attach` 의 인자로 간다. 첫 글자는 영문자·숫자(«-» 로 시작하면 옵션으로 읽힌다),
+// 나머지는 영문자·숫자·«-»·«_»·«.» 뿐이다. 공백·«;»(tmux 는 «;» 로 끝나는 인자를 명령 구분으로 읽는다)·«#»(포맷)·
+// 따옴표·«$» 는 들어오지 못한다. 빈 값이면 Enter 는 지금처럼 거절한다 — 놓쳐도 붙지 못할 뿐이다.
+func validAOSessionID(id string) string {
+	if id == "" || len(id) > aoSessionIDMax {
+		return ""
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		alnum := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if !alnum && (i == 0 || c != '-' && c != '_' && c != '.') {
+			return ""
+		}
+	}
+	return id
+}
+
+// aoAttachProbeLimit 는 `ao attach --help` 를 기다리는 시간이다. 이 기계의 ao 는 6ms 에 답했다.
+const aoAttachProbeLimit = 3 * time.Second
+
+// AOAttachAvailable 은 PATH 의 ao 에 attach 명령이 있는지 답한다 — `ao attach --help` 가 0 으로 끝나면 있다.
+//
+// 없는 명령이면 ao 는 «unknown command "attach"» 와 함께 1 로 끝나고(2026-11-29 실측), ao 가 아예 없으면 실행이
+// 실패한다. 둘 다 «없음» 이다. 묻는 것은 cmd/mux 가 `--claude` 를 켤 때 한 번뿐이다 — 틱 경로에서 부르지 않는다.
+// 세션 pane 도 같은 PATH 로 ao 를 찾는다: new-session 은 부른 쪽의 PATH 를 넘긴다(tmux-assumptions 20·21절).
+func AOAttachAvailable() bool {
+	_, err := outputWithin(aoAttachProbeLimit, "ao", "attach", "--help")
+	return err == nil
+}
+
+const (
+	// aoAttachOption 은 ao attach 를 돌리는 pane 에 다는 표식이고, 값은 그 AO 세션 id 다. pane 옵션이라 그 pane 이
+	// 끝나면 표식도 사라진다 — 같은 세션에 사람이 연 다른 pane 은 이 표식을 갖지 않는다.
+	aoAttachOption = "@mux_ao_attach"
+
+	// aoAttachWidth·aoAttachHeight 는 세션을 만들 때의 창 크기다. 패널 자동 삽입의 폭 기준(MinWindowWidth, 기본
+	// 140)보다 작아서 after-new-session 훅이 패널을 붙이지 않는다(task.md 의 120 과 같은 이유). 붙은 클라이언트가 곧
+	// 창을 자기 크기로 바꾼다(window-size latest).
+	aoAttachWidth  = "80"
+	aoAttachHeight = "24"
+
+	// aoAttachScript 는 pane 의 sh 가 돌리는 글이다. 인자는 "$1"(AO 세션 id) 하나뿐이고, 이 글에는 사람이 쓴 글이
+	// 없다. ao attach 가 0 이 아닌 코드로 끝나면(채팅 모드·끝난·없는 세션 — 이유는 ao 가 이미 찍었다) pane 이 바로
+	// 닫히지 않고 Enter 를 기다린다. 0(Ctrl-] 로 떨어짐, 세션 터미널이 끝남)이면 그냥 끝나 pane 이 닫힌다.
+	// «#» 를 넣지 않는다(tmux 포맷), 끝 글자는 «;» 가 아니다(tmux 의 명령 구분).
+	aoAttachScript = `ao attach "$1" || { code=$?; printf '\nao attach exited with status %s (the reason is above).\nPress Enter to close.\n' "$code"; read -r _; }`
+)
+
+// aoAttachSessionName 은 그 AO 세션에 붙는 tmux 세션의 기본 이름이다.
+func aoAttachSessionName(aoID string) string { return "ao-" + SafeSessionName(aoID) }
+
+// OpenAOAttach 는 AO 세션 aoID 의 화면에 붙어 있는 tmux 세션을 찾거나 만들고, 그 이름을 돌려준다.
+//
+// **이미 그 id 를 보는 ao attach pane 이 살아 있으면 새로 만들지 않는다.** 둘째 ao attach 는 AO 의 PTY 크기를 두
+// 터미널이 다투게 만든다. 찾는 열쇠는 이름이 아니라 pane 의 표식(aoAttachOption)이다. resurrect 는 사용자 옵션을
+// 저장하지 않고 ao 를 되살리지 않으므로(@resurrect-processes), 재부팅 뒤 ao-<id> 는 옛 화면이 그려진 맨 셸로
+// 돌아온다. 이름으로 찾으면 Enter 가 그 멈춘 화면으로 간다. 그때는 이름 뒤에 -2 를 붙여 새로 만든다
+// (freeSessionName).
+//
+// **세션은 ao attach 가 끝나면 닫힌다.** 창에 패널을 끄는 표식(@mux_panel_off)을 단다 — 패널이 붙으면 ao attach
+// pane 이 닫혀도 패널이 남아 세션이 살아 있고, AO 의 PTY 도 패널 폭만큼 좁아진다. 만들 때의 패널은 폭으로 피하고
+// (aoAttachWidth), 그 뒤의 훅(클라이언트가 들어올 때)은 이 표식이 막는다. 표식 둘은 new-session 과 한 명령 목록이라,
+// 클라이언트가 붙기 전에 달린다.
+//
+// 이 함수는 TUI 가 끝난 뒤 cmd/mux 가 부른다 — Bubble Tea 루프 안에서 세션을 만들지 않는다.
+func OpenAOAttach(aoID, dir string) (string, error) {
+	if validAOSessionID(aoID) == "" {
+		return "", fmt.Errorf("ao attach: %q is not an AO session id", aoID)
+	}
+	if name := liveAOViewer(aoID); name != "" {
+		return name, nil
+	}
+	name := freeSessionName(aoAttachSessionName(aoID))
+	args := []string{"new-session", "-d", "-s", name}
+	// tmux 는 «;» 로 끝나는 인자를 명령 구분으로 읽어 이 명령 목록이 거기서 끊긴다. 시작 폴더는 ao attach 와
+	// 무관하므로 그런 폴더는 넘기지 않는다.
+	if dir != "" && !strings.HasSuffix(dir, ";") {
+		args = append(args, "-c", tmuxDirArg(dir))
+	}
+	args = append(args, "-x", aoAttachWidth, "-y", aoAttachHeight, "sh", "-c", aoAttachScript, "sh", aoID,
+		";", "set-option", "-p", "-t", exactSessionOption(name), aoAttachOption, aoID,
+		";", "set-option", "-w", "-t", exactSessionOption(name), panelDisabledOption, "1")
+	if err := runner.Run("tmux", args...); err != nil {
+		return "", fmt.Errorf("ao attach session %q: %w", name, err)
+	}
+	return name, nil
+}
+
+// liveAOViewer 는 aoID 의 표식을 단 살아 있는 pane 이 있는 세션의 이름을, 없으면 빈 값을 돌려준다.
+//
+// 한 줄이 «pane_dead 표식 세션이름» 이다. 표식은 검사한 id 라 공백이 없고, 표식이 없는 pane 은 빈 칸이라 공백이
+// 둘이다. 세션 이름에는 공백이 있을 수 있어 셋째 칸은 나머지 전부다. -u 는 UTF-8 이 아닌 로캘에서 한글 이름이 «_» 로
+// 바뀌지 않게 한다(task.go 와 같은 이유). 읽지 못하면(서버 없음) 없는 것으로 본다 — 그때는 새로 만든다.
+func liveAOViewer(aoID string) string {
+	out, err := runner.Output("tmux", "-u", "list-panes", "-a", "-F",
+		"#{pane_dead} #{"+aoAttachOption+"} #{session_name}")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.SplitN(line, " ", 3)
+		if len(f) == 3 && f[0] == "0" && f[1] == aoID && f[2] != "" {
+			return f[2]
+		}
+	}
+	return ""
+}

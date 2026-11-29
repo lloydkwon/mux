@@ -165,7 +165,11 @@ Every tick is *stateless*: `sessionsLoadedMsg` replaces `m.sessions` wholesale a
   `ui` 는 필드만 읽는다(`TestAdoptableRunsSkipsAOManagedConversations`, `TestClaudeEnterRefusesAnAOManagedConversation`).
   herdr 가 쥔 대화(`HeldBy`)도 같다 — `tmux` 는 herdr 를 모르므로 이름 없는 훅 `SetExternalHolds` 만 두고, `cmd/mux` 의
   `--claude` 갈래가 `herdr.ClaudeHolds` 를 잇는다. herdr 서버가 없으면 쥔 것이 없고(stderr 의 `server_not_running`), 읽지
-  못하면 tmux 밖 대화를 모두 막는다. (claude-mode.md)
+  못하면 tmux 밖 대화를 모두 막는다. AO 대화만은 `ao attach` 가 있으면(켤 때 한 번 `ao attach --help`) Enter 가 그 AO 세션
+  화면에 붙는 `ao-<id>` 세션을 연다 — id 는 AO 행만 `/proc/<pid>/environ` 의 `AO_SESSION_ID`, 다시 찾는 열쇠는 이름이 아니라
+  pane 표식 `@mux_ao_attach`, 창에는 `@mux_panel_off`(패널이 남으면 ao attach 가 끝나도 세션이 안 닫힌다). 입양은 여전히 AO
+  행을 건너뛴다(뒤에서 도는 attach 가 PTY 크기를 붙잡는다). (`TestOpenAOAttachSkipsASessionThatIsNotItsViewer`, e2e
+  `TestClaudeModeAttachesToAnAOSession`, claude-mode.md)
 - **짝 합치기**: `break-pane` 금지, pane 하나뿐인 검토 세션은 거부, `join-pane -d`. (pair.md)
 - **패널 폭은 맞춤 창에서도 하나다.** VS Code·IntelliJ 터미널이 붙은 맞춤 창의 패널도 드래그를
   기억하고 저장 폭을 따른다. 고치는 손만 다르다 — resize-pane 이 아니라 자기 창의 fit 을 다시

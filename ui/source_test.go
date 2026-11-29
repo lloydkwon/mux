@@ -266,10 +266,14 @@ func TestHerdrChromeNamesItself(t *testing.T) {
 // --- Claude source -------------------------------------------------------
 
 func claudeModelWith(runs []tmux.ClaudeRun) (Model, *claudeSource) {
-	src := &claudeSource{runs: runs}
+	return claudeModelWithSource(&claudeSource{runs: runs})
+}
+
+// claudeModelWithSource 는 소스를 직접 받는다 — ao attach 스위치를 켠 소스가 필요한 시험이 쓴다.
+func claudeModelWithSource(src *claudeSource) (Model, *claudeSource) {
 	m := Model{tree: newTreeState(), src: src}
-	sessions := make([]tmux.Session, 0, len(runs))
-	for _, r := range runs {
+	sessions := make([]tmux.Session, 0, len(src.runs))
+	for _, r := range src.runs {
 		sessions = append(sessions, r.Session)
 	}
 	updated, _ := m.Update(sessionsLoadedMsg{sessions: sessions})
@@ -415,7 +419,7 @@ func TestClaudePreviewSaysAOManagedAndOffersNoResume(t *testing.T) {
 			CWD:       "/home/u/.ao/data/worktrees/mux/feat-x",
 			Elsewhere: true,
 			AOManaged: true,
-		})
+		}, false)
 		if !strings.Contains(notice, "Agent Orchestrator") {
 			t.Errorf("state %v: preview does not say who manages it:\n%s", state, notice)
 		}
@@ -429,25 +433,145 @@ func TestClaudePreviewSaysAOManagedAndOffersNoResume(t *testing.T) {
 
 // tmux 안에 이미 있는 AO 대화는 그 세션으로 간다 — 이미 열린 것을 보러 가는 일은
 // 아무것도 시작하지 않는다. AO 거절이 tmux attach 보다 앞으로 오면 이것이 깨진다.
+// ao attach 가 있어도 같다: tmux 안에 있는 그 pane 이 곧 AO 가 모는 화면이다.
 func TestClaudeEnterStillGoesToAnAOManagedConversationInTmux(t *testing.T) {
-	m, _ := claudeModelWith([]tmux.ClaudeRun{{
-		Session:     tmux.Session{Name: "ao-worker", Attached: true},
-		SessionID:   "sid-ao",
-		CWD:         "/home/u/.ao/data/worktrees/mux/feat-x",
-		TmuxSession: "ao-worker",
-		AOManaged:   true,
-	}})
-	updated, cmd := m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
-	got := updated.(Model)
+	for _, aoAttach := range []bool{false, true} {
+		m, _ := claudeModelWithSource(&claudeSource{aoAttach: aoAttach, runs: []tmux.ClaudeRun{{
+			Session:     tmux.Session{Name: "ao-worker", Attached: true},
+			SessionID:   "sid-ao",
+			CWD:         "/home/u/.ao/data/worktrees/mux/feat-x",
+			TmuxSession: "ao-worker",
+			AOManaged:   true,
+			AOSessionID: "mux-7",
+		}}})
+		updated, cmd := m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
+		got := updated.(Model)
 
-	if cmd == nil {
-		t.Fatal("enter did nothing")
+		if cmd == nil {
+			t.Fatalf("aoAttach=%v: enter did nothing", aoAttach)
+		}
+		if got.AttachName() != "ao-worker" {
+			t.Errorf("aoAttach=%v: attach = %q, want the tmux session already holding it", aoAttach, got.AttachName())
+		}
+		if got.ResumeRequest() != nil || got.AOAttachRequest() != nil {
+			t.Errorf("aoAttach=%v: a conversation already in tmux asked to be opened again", aoAttach)
+		}
 	}
-	if got.AttachName() != "ao-worker" {
-		t.Errorf("attach = %q, want the tmux session already holding it", got.AttachName())
+}
+
+// aoRun 은 AO 가 관리하는 tmux 밖 대화 하나다.
+func aoRun(state tmux.AIState, aoID string) tmux.ClaudeRun {
+	return tmux.ClaudeRun{
+		Session:     tmux.Session{Name: "ao-orch", AIState: state, AIPID: 42},
+		SessionID:   "sid-ao",
+		CWD:         "/home/u/.ao/data/worktrees/mux/orchestrator/o1",
+		Elsewhere:   true,
+		AOManaged:   true,
+		AOSessionID: aoID,
 	}
-	if got.ResumeRequest() != nil {
-		t.Error("a conversation already in tmux asked to be started again")
+}
+
+// ao attach 를 쓸 수 있고 AO 세션 id 를 읽었으면, Enter 는 그 대화를 몰고 있는 AO 세션의 화면에 붙는다. resume 도
+// 포크도 아니어서 같은 대화 id 를 둘째 프로세스가 잡지 않는다 — 작업 중이어도 같다. 무엇을 만들고 어디로 갈지는
+// TUI 가 끝난 뒤 cmd/mux 가 정한다(tmux.OpenAOAttach). Update 는 대상만 적는다.
+func TestClaudeEnterAttachesToTheAOSessionWhenAOAttachIsThere(t *testing.T) {
+	for _, state := range []tmux.AIState{tmux.AIStateReady, tmux.AIStateWorking} {
+		m, _ := claudeModelWithSource(&claudeSource{aoAttach: true,
+			runs: []tmux.ClaudeRun{aoRun(state, "agent-orchestrator-fork-1")}})
+		updated, cmd := m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
+		got := updated.(Model)
+
+		if cmd == nil {
+			t.Errorf("state %v: enter did not leave the TUI", state)
+		}
+		r := got.AOAttachRequest()
+		if r == nil {
+			t.Fatalf("state %v: no ao attach was requested (notice %q)", state, got.notice)
+		}
+		if r.AOSession != "agent-orchestrator-fork-1" {
+			t.Errorf("state %v: AO session = %q, want agent-orchestrator-fork-1", state, r.AOSession)
+		}
+		if r.Dir != "/home/u/.ao/data/worktrees/mux/orchestrator/o1" {
+			t.Errorf("state %v: dir = %q, want the conversation's directory", state, r.Dir)
+		}
+		if got.ResumeRequest() != nil {
+			t.Errorf("state %v: an AO conversation was resumed here", state)
+		}
+		if got.AttachName() != "" {
+			t.Errorf("state %v: attach = %q, want none — the viewer session does not exist yet", state, got.AttachName())
+		}
+	}
+}
+
+// 붙을 수 없으면 지금처럼 거절하고 mux 를 닫지 않는다. ao attach 가 없거나(제로값 — 그래서 go test 는 진짜 ao 를
+// 부르지 않는다), AO 세션 id 를 읽지 못했거나(Linux 가 아님, 프로세스가 사라짐). 상태 줄이 어느 쪽인지 말한다.
+func TestClaudeEnterRefusesAnAOConversationItCannotAttachTo(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		aoAttach bool
+		id       string
+		want     string
+	}{
+		{"no ao attach", false, "mux-7", "ao attach"},
+		{"no AO session id", true, "", "AO session id"},
+	} {
+		m, _ := claudeModelWithSource(&claudeSource{aoAttach: tc.aoAttach,
+			runs: []tmux.ClaudeRun{aoRun(tmux.AIStateReady, tc.id)}})
+		updated, cmd := m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
+		got := updated.(Model)
+
+		if got.AOAttachRequest() != nil || got.ResumeRequest() != nil || got.AttachName() != "" {
+			t.Errorf("%s: enter opened something", tc.name)
+		}
+		if cmd != nil {
+			t.Errorf("%s: refusing must not quit mux", tc.name)
+		}
+		bar := ansi.Strip(got.extraBar())
+		if !strings.Contains(bar, "Agent Orchestrator") || !strings.Contains(bar, tc.want) {
+			t.Errorf("%s: extra bar = %q, want it to name Agent Orchestrator and %q", tc.name, bar, tc.want)
+		}
+	}
+}
+
+// 미리보기는 Enter 가 할 일을 적는 자리다. 붙을 수 있으면 그 명령, AO 가 계속 몬다는 것, Ctrl-] 로 떨어진다는 것을
+// 적는다. resume 명령은 여전히 싣지 않는다.
+func TestClaudePreviewSaysEnterAttachesWithAOAttach(t *testing.T) {
+	notice := elsewhereNotice(aoRun(tmux.AIStateReady, "mux-7"), true)
+	for _, want := range []string{"Agent Orchestrator", "ao attach mux-7", "AO keeps driving", "Ctrl-]"} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("preview lacks %q:\n%s", want, notice)
+		}
+	}
+	for _, banned := range []string{"--resume", "--fork-session", "Enter does not open"} {
+		if strings.Contains(notice, banned) {
+			t.Errorf("preview says %q although enter attaches:\n%s", banned, notice)
+		}
+	}
+}
+
+// 붙을 수 없으면 지금의 설명에, 붙으려면 무엇이 있어야 하는지 한 줄이 더해진다. 그 줄은 Enter 가 하는 일이 아니므로
+// 명령처럼 보이지 않게 쓴다.
+func TestClaudePreviewSaysWhatAttachingNeeds(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		aoAttach bool
+		id       string
+		want     string
+	}{
+		{"no ao attach", false, "mux-7", "`ao attach`"},
+		{"no AO session id", true, "", "AO_SESSION_ID"},
+	} {
+		notice := elsewhereNotice(aoRun(tmux.AIStateReady, tc.id), tc.aoAttach)
+		for _, want := range []string{"Enter does not open it here", tc.want} {
+			if !strings.Contains(notice, want) {
+				t.Errorf("%s: preview lacks %q:\n%s", tc.name, want, notice)
+			}
+		}
+		for _, banned := range []string{"--resume", "Ctrl-]", "ao attach mux-7"} {
+			if strings.Contains(notice, banned) {
+				t.Errorf("%s: preview offers %q though enter cannot attach:\n%s", tc.name, banned, notice)
+			}
+		}
 	}
 }
 
@@ -488,7 +612,7 @@ func TestClaudePreviewSaysHerdrHoldsItAndOffersNoResume(t *testing.T) {
 		CWD:       "/w/loop",
 		Elsewhere: true,
 		HeldBy:    "herdr",
-	})
+	}, false)
 	if !strings.Contains(notice, "held by herdr") {
 		t.Errorf("preview does not say who holds it:\n%s", notice)
 	}

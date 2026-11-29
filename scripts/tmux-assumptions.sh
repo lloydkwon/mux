@@ -731,6 +731,31 @@ rm -f "$NOSRV"
 for S in t-ko "t-sp x" t-nodir taskbase; do t kill-session -t "=$S" 2>/dev/null; done
 rm -rf "$TD"
 
+# ── 22. AO 세션 화면에 붙는 세션의 모양 ─────────────────────────────────────────
+# docs/design/claude-mode.md «AO 대화는 ao attach 로 본다», tmux/ao_attach.go 의 OpenAOAttach. 세션은 여러 낱말 명령
+# `sh -c <글> sh <id>` 로 열고, 같은 명령 목록(«;»)에서 그 pane 에 표식(@mux_ao_attach, pane 옵션)을, 창에 패널 끄기
+# 표식을 단다. 다시 Enter 를 누르면 list-panes -a 로 그 표식을 찾는다 — 표식은 그 pane 에만 있어야 한다(다른 세션,
+# 같은 창에 나중에 연 pane 에는 없다). pane 이 하나뿐인 세션은 그 pane 이 끝나면 닫혀야 한다(2026-11-29, 3.8 실측).
+echo
+echo "AO 세션 화면에 붙는 세션의 모양 (docs/design/claude-mode.md)"
+t new-session -d -s aobase "sleep 300"
+t new-session -d -s ao-x-1 -x 80 -y 24 sh -c 'read -r _' sh x-1 ';' \
+	set-option -p -t "=ao-x-1:" @mux_ao_attach x-1 ';' set-option -w -t "=ao-x-1:" @mux_panel_off 1
+LP=$(t -u list-panes -a -F '#{pane_dead} #{@mux_ao_attach} #{session_name}')
+ok "명령 목록의 표식이 새 pane 에 붙는다" "0 x-1 ao-x-1" "$(printf '%s\n' "$LP" | grep ' ao-x-1$')"
+ok "다른 세션의 pane 에는 표식이 없다(빈 칸)" "0  aobase" "$(printf '%s\n' "$LP" | grep ' aobase$')"
+ok "창에 패널 끄기 표식이 붙는다" "1" "$(t show-options -wqv -t "=ao-x-1:" @mux_panel_off)"
+SP=$(t split-window -d -P -F '#{pane_id}' -t "=ao-x-1:" "sleep 300")
+ok "같은 창에 나중에 연 pane 은 표식을 물려받지 않는다" "" "$(t display-message -p -t "$SP" '#{@mux_ao_attach}')"
+t kill-pane -t "$SP"
+t send-keys -t "=ao-x-1:" Enter
+for _ in $(seq 20); do
+	t has-session -t "=ao-x-1" 2>/dev/null || break
+	sleep 0.1
+done
+ok "pane 하나뿐인 세션은 그 pane 이 끝나면 닫힌다" "no" "$(t has-session -t "=ao-x-1" 2>/dev/null && echo yes || echo no)"
+t kill-session -t "=aobase" 2>/dev/null
+
 echo
 if [ "$FAILED" -eq 0 ]; then
 	echo "$CHECKED 개 전부 통과 — $VERSION 에서 mux 의 가정이 유지됩니다."

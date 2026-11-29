@@ -336,7 +336,9 @@ func runRoot(herdrMode, claudeMode bool) error {
 		tmux.SetExternalHolds(herdr.ClaudeHolds)
 		adoptClaudeSessions()
 		pairSessions()
-		return runTUI(ui.NewClaudeModel())
+		// AO 가 관리하는 대화의 Enter 는 `ao attach` 가 있을 때만 그 AO 세션 화면에 붙는다. 켤 때 한 번만 묻는다 —
+		// 틱 경로에서 프로세스를 띄우지 않고, ui 에는 목 러너가 없다(docs/design/claude-mode.md).
+		return runTUI(ui.NewClaudeModel(tmux.AOAttachAvailable()))
 	}
 	if herdrMode {
 		// Every step below this is tmux housekeeping: reviving a server we are
@@ -717,6 +719,18 @@ func runTUI(model ui.Model) error {
 		name, err := tmux.CreateSessionWithCommand(r.Name, r.Dir, r.Args)
 		if err != nil {
 			return fmt.Errorf("failed to resume: %w", err)
+		}
+		if err := ui.AttachToSession(name, -1, -1); err != nil {
+			return fmt.Errorf("failed to attach: %w", err)
+		}
+	case m.AOAttachRequest() != nil:
+		// AO 가 관리하는 대화. 대화를 여기서 열지 않고, 그 대화를 몰고 있는 AO 세션의 화면에 `ao attach` 로 붙는
+		// 세션으로 간다. 그 id 를 보는 세션이 이미 있으면 새로 만들지 않는다(tmux.OpenAOAttach). 세션 생성과 attach 가
+		// TUI 밖이어야 하는 이유는 ResumeRequest 와 같다.
+		r := m.AOAttachRequest()
+		name, err := tmux.OpenAOAttach(r.AOSession, r.Dir)
+		if err != nil {
+			return fmt.Errorf("failed to open ao attach: %w", err)
 		}
 		if err := ui.AttachToSession(name, -1, -1); err != nil {
 			return fmt.Errorf("failed to attach: %w", err)

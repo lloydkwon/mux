@@ -11,6 +11,7 @@
 | `claude_work.go`, `claude_work_title.go` | panel.md (세션 아래 줄), `transcript.go` 의 줄 모양은 agent-api.md |
 | `proc.go` | ai-state.md, revive.md |
 | `claude_sessions.go` (`ExternalHolds` 는 «herdr 가 쥔 대화» 절) | claude-mode.md |
+| `ao_attach.go` (AO 대화를 `ao attach` 로 보는 세션) | claude-mode.md «AO 대화는 `ao attach` 로 본다» |
 | `pair.go` | pair.md |
 | `park.go`, `park_opencode.go` | park.md |
 | `worktree.go` (`session.go` 의 `CurrentSessionName` 도) | worktree.md |

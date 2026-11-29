@@ -61,6 +61,30 @@ type resumeRequest struct {
 	Forked bool
 }
 
+// aoAttachRequest 는 AO(Agent Orchestrator)가 관리하는 대화를 고른 답이다 — 그 대화를 여기서 열지 않고, 그것을
+// 몰고 있는 AO 세션의 터미널 화면에 `ao attach` 로 붙는다. cmd/mux 가 TUI 가 끝난 뒤 tmux.OpenAOAttach 로 그 세션을
+// 찾거나 만들고 붙는다.
+//
+// resumeRequest 와 따로 둔 것은 소비하는 쪽의 뜻이 달라서다. resume 은 늘 새 세션을 만들고 이름이 겹치면 -2 를
+// 붙인다(겹치는 것은 다른 대화다). 여기서는 같은 AO 세션을 보는 세션이 이미 있으면 그리로 가야 한다(둘째 ao attach 는
+// AO 의 PTY 크기를 다툰다). 명령도 ui 가 아니라 tmux 가 짓는다 — Args·Forked 는 여기서 뜻이 없다.
+type aoAttachRequest struct {
+	// AOSession 은 `ao attach` 가 받는 AO 세션 id 다. tmux 스캔이 모양을 검사한 값이다.
+	AOSession string
+	// Dir 은 대화의 폴더다. 세션의 시작 폴더일 뿐 ao attach 의 동작과는 무관하다.
+	Dir string
+}
+
+// activation 은 소스가 답한 «이 행을 고르면 할 일» 이다. 많아야 하나가 채워진다: 이미 있는 tmux 대상에 붙기
+// (attach), 대화를 여기서 시작하기(resume), AO 세션 화면에 붙기(aoAttach). refusal 은 고를 수 없을 때 상태 줄에
+// 띄울 이유다.
+type activation struct {
+	attach   previewKey
+	resume   *resumeRequest
+	aoAttach *aoAttachRequest
+	refusal  string
+}
+
 // sourceActivator is the optional half of a source: what committing a row
 // means.
 //
@@ -74,9 +98,9 @@ type sourceActivator interface {
 	// Activate reports what to do with the named row: attach to a tmux target,
 	// or start one. ok is false when the row cannot be committed at all.
 	//
-	// refusal 은 ok 가 거짓일 때 상태 줄에 띄울 이유다. 빈 값이면 말할 것이 없다는
+	// ok 가 거짓일 때 activation 의 refusal 이 상태 줄에 띄울 이유다. 빈 값이면 말할 것이 없다는
 	// 뜻이고, 그때는 지금처럼 아무 말 없이 돌아온다.
-	Activate(session string) (attach previewKey, resume *resumeRequest, refusal string, ok bool)
+	Activate(session string) (activation, bool)
 }
 
 // sourceChrome lets a source name itself on screen.
