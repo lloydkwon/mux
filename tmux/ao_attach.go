@@ -131,24 +131,91 @@ func OpenAOAttach(aoID, dir string) (string, error) {
 	return name, nil
 }
 
-// liveAOViewer 는 aoID 의 표식을 단 살아 있는 pane 이 있는 세션의 이름을, 없으면 빈 값을 돌려준다.
+// liveAOViewer 는 aoID 의 표식을 단 살아 있는 pane 이 있는 세션의 이름을, 없으면 빈 값을 돌려준다. 읽지 못하면
+// (서버 없음) 없는 것으로 본다 — 그때는 새로 만든다.
+func liveAOViewer(aoID string) string { return aoViewers()[aoID] }
+
+// aoViewers 는 ao attach 표식(aoAttachOption)을 단 살아 있는 pane 이 있는 세션의 이름을 AO 세션 id 로 찾게 묶는다.
+// 한 id 에 그런 세션이 여럿이면 tmux 가 먼저 늘어놓은 쪽이다. 읽지 못하면 nil 이다.
 //
 // 한 줄이 «pane_dead 표식 세션이름» 이다. 표식은 검사한 id 라 공백이 없고, 표식이 없는 pane 은 빈 칸이라 공백이
 // 둘이다. 세션 이름에는 공백이 있을 수 있어 셋째 칸은 나머지 전부다. -u 는 UTF-8 이 아닌 로캘에서 한글 이름이 «_» 로
-// 바뀌지 않게 한다(task.go 와 같은 이유). 읽지 못하면(서버 없음) 없는 것으로 본다 — 그때는 새로 만든다.
-func liveAOViewer(aoID string) string {
+// 바뀌지 않게 한다(task.go 와 같은 이유).
+func aoViewers() map[string]string {
 	out, err := runner.Output("tmux", "-u", "list-panes", "-a", "-F",
 		"#{pane_dead} #{"+aoAttachOption+"} #{session_name}")
 	if err != nil {
-		return ""
+		return nil
 	}
+	viewers := make(map[string]string)
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.SplitN(line, " ", 3)
-		if len(f) == 3 && f[0] == "0" && f[1] == aoID && f[2] != "" {
-			return f[2]
+		if len(f) != 3 || f[0] != "0" || f[1] == "" || f[2] == "" {
+			continue
+		}
+		if _, seen := viewers[f[1]]; !seen {
+			viewers[f[1]] = f[2]
 		}
 	}
-	return ""
+	return viewers
+}
+
+// addAOViewerStatuses 는 tmux 밖에서 도는 AO Claude 의 상태를, 그 AO 세션을 ao attach 로 보는 세션에 건다.
+// outside 는 이번 상태 스캔에서 tmux 칸이 없던 상태 파일이다. result 를 고친다.
+//
+// 그 세션의 pane 에서 도는 것은 ao 지만 사람이 보는 것은 AO 오케스트레이터 Claude 다. 그래서 목록·미리보기·패널·
+// 테두리·mux status 는 그 세션을 보통 Claude 세션처럼 그린다(상태 글리프, 상태 나이 — idle 이면 대화 기록의 마지막
+// 작업). 이음새는 셋이다: cwd 가 AO 데이터 폴더 아래(AOManaged 와 같은 판정), 그 프로세스의 환경의 AO_SESSION_ID,
+// pane 표식 @mux_ao_attach=<그 id>. 이름(ao-<id>)으로 찾지 않는다 — liveAOViewer 와 같은 이유다(재부팅 뒤 같은
+// 이름의 맨 셸, 사람이 바꾼 이름).
+//
+// **비용.** 살아 있는 AO Claude 의 파일이 하나도 없으면 아무것도 하지 않는다. 있으면 스캔(1초 TTL) 한 번에 tmux
+// 한 번(표식 목록)이고, 표식이 하나라도 있을 때만 그 Claude 들의 /proc/<pid>/environ 을 읽는다.
+//
+// **남의 pane 에 글을 치는 길은 이 매핑을 쓰지 않는다.** mux agent·PromptAgent·AnswerDialog·mux serve 의 보내기는
+// Agents() 가 고른 Agent 만 받고, Agents() 는 tmux 칸이 있는 상태 파일만 본다. 그 pane 에 친 글은 ao attach 를 거쳐
+// AO 오케스트레이터로 간다. --claude 목록(scanClaudeRuns)도 이것을 쓰지 않는다 — AO 행은 여전히 tmux 밖이라
+// Enter 는 OpenAOAttach 를 거치고, 입양·보관은 그 대화를 이 세션의 것으로 보지 않는다.
+func addAOViewerStatuses(result map[string]ClaudeStatus, outside []claudeSessionFile) {
+	if len(outside) == 0 {
+		return
+	}
+	roots := aoDataRoots()
+	var live []claudeSessionFile
+	for _, sf := range outside {
+		if underAnyRoot(sf.CWD, roots) && isAlive(sf.PID, sf.ProcStart) {
+			live = append(live, sf)
+		}
+	}
+	if len(live) == 0 {
+		return
+	}
+	viewers := aoViewers()
+	if len(viewers) == 0 {
+		return
+	}
+	for _, sf := range live {
+		id := validAOSessionID(aoSessionIDOf(sf.PID))
+		session := viewers[id]
+		if id == "" || session == "" {
+			continue
+		}
+		status, ok := liveClaudeStatus(sf)
+		if !ok {
+			continue
+		}
+		status.AOSessionID = id
+		if prev, dup := result[session]; dup {
+			// 그 세션에 tmux 안의 Claude 가 이미 걸려 있으면(사람이 pane 을 나눠 claude 를 띄웠다) 그 행을 둔다 — AO 쪽이
+			// 더 급해도 덮지 않는다. 덮으면 목록과 Agents() 가 서로 다른 Claude 를 말하고, 보관(p)이 로컬 Claude 를 두고
+			// 거절된다. AO Claude 끼리는(같은 id 든, 한 세션에 다른 id 의 viewer 를 나눠 띄운 것이든) 더 급한 쪽이 이긴다 —
+			// 한 세션의 여러 tmux Claude pane 과 같은 규칙(moreUrgent)이다.
+			if prev.AOSessionID == "" || !moreUrgent(status, prev) {
+				continue
+			}
+		}
+		result[session] = status
+	}
 }
 
 // windowHoldsAOAttach 는 window 에 ao attach 표식(aoAttachOption)을 단 pane 이 있는지 답한다. TogglePanel 의 auto

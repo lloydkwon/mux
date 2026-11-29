@@ -13,7 +13,8 @@
 
 `tmux/claude_sessions.go` 가 `~/.claude/sessions/*.json` 을 읽는다. `claude_status.go`
 가 같은 디렉터리를 읽으면서 **`tmux` 필드 없는 파일을 전부 버리는** 것과 대비된다 —
-거기서는 맞다, 배지를 얹을 tmux 행이 없으니까. 실측: 살아 있는 클로드 12개 중 3개만
+거기서는 맞다, 배지를 얹을 tmux 행이 없으니까(예외 하나: AO 가 몰고 있는 Claude 는 그 AO 세션을
+`ao attach` 로 보는 세션의 배지가 된다 — 아래 «AO 대화는 `ao attach` 로 본다», ai-state.md «AO 화면을 보는 세션»). 실측: 살아 있는 클로드 12개 중 3개만
 tmux 안이었고, 그 필터가 돌고 있는 것의 4분의 3 을 떨어뜨리고 있었다.
 
 **한 대화는 한 행이다.** 같은 `sessionId` 가 herdr pane 과 tmux pane 에서 «동시에» 살아
@@ -211,6 +212,15 @@ Enter 가 칠 명령(`ao attach <id>`)과 «AO 가 계속 몬다, 둘째 사본�
 **입양은 계속 AO 행을 건너뛴다.** `ao attach` 가 있어도 `AdoptableRuns` 는 그대로다 — 뒤에서 도는 ao attach 는
 아무도 보지 않는 80x24 로 AO 의 PTY 크기를 붙잡아 데스크톱 화면을 계속 줄여 놓는다. Enter 를 눌렀을 때만 연다.
 
+**평범한 목록에서 그 세션은 그 AO Claude 로 보인다.** `ao-<id>` 의 pane 에서 도는 것은 ao 지만, 상태 스캔
+(`ClaudeStatuses`)이 그 AO 세션의 Claude 상태를 그 세션에 건다 — 목록·미리보기·패널·테두리·`mux status` 의 도구 아이콘,
+상태 글리프(⏳ ❗ ✅)와 상태 나이. 잇는 열쇠는 위의 둘(environ 의 `AO_SESSION_ID`, pane 표식 `@mux_ao_attach`)이고, 비용은
+살아 있는 AO Claude 가 있을 때 스캔당 `list-panes -a` 한 번이다(ai-state.md «AO 화면을 보는 세션»). 그 매핑은 이 모드의
+스캔(`scanClaudeRuns`)에 들이지 않았다. 들이면 AO 행이 «tmux 안의 대화» 가 되어 Enter 는 결과가 같지만(그 세션으로
+간다) 보관이 그 대화를 그 세션의 것으로 집어, ao attach 세션을 닫고 나중에 `claude --resume` 으로 둘째 프로세스를 띄운다.
+그래서 이 모드의 AO 행은 여전히 tmux 밖이고, Enter 는 그대로 `OpenAOAttach`(살아 있는 viewer 로 가기)를 거친다. 그
+세션은 Claude 세션처럼 보여도 `mux agent` 의 대상이 아니고(agent-api.md), TUI 의 `p` 는 확인 줄 없이 거절한다.
+
 지키는 테스트: `TestEnvValueReadsOneVariableFromEnviron`, `TestValidAOSessionIDKeepsOnlyPlainIDs`,
 `TestTogglePanelAutoStandsDownInAnAOAttachWindow`(창 표식 없이 pane 표식만 있어도 훅은 물러나고, 손으로 열면 연다),
 e2e `TestAOAttachSessionFollowsTheClientWithoutAPanel`(사용자 서버의 크기 설정 아래 236x51 클라이언트 — 창이 236x50 으로
@@ -223,7 +233,8 @@ e2e `TestAOAttachSessionFollowsTheClientWithoutAPanel`(사용자 서버의 크�
 `TestClaudeEnterRefusesAnAOConversationItCannotAttachTo`, `TestClaudePreviewSaysEnterAttachesWithAOAttach`,
 `TestClaudePreviewSaysWhatAttachingNeeds`, `TestAdoptClaudeSessionsLeavesAOManagedAlone`(id 를 읽어도 입양하지 않는다),
 e2e `TestClaudeModeAttachesToAnAOSession`(가짜 ao — 켤 때 묻는 한 줄과 OpenAOAttach 를 잇는 cmd/mux 는 단위 시험이
-못 잡는다), `scripts/tmux-assumptions.sh` 22절.
+못 잡는다), `scripts/tmux-assumptions.sh` 22절. 목록에서 그 AO Claude 로 보이는 것: `TestClaudeRunsKeepTheAORowOutsideTmuxBesideAViewer`,
+`TestParkKeyRefusesAnAOAttachSession`, e2e `TestAOAttachSessionShowsTheAOClaude`, 나머지는 ai-state.md 의 그 절.
 
 ### herdr 가 쥔 대화도 입양도 Enter resume 도 하지 않는다
 

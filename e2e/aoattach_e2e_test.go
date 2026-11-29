@@ -8,12 +8,18 @@
 // 남았는데 창의 패널 끄기 표식(@mux_panel_off)은 없었다. 같은 훅·크기 설정을 단 격리 서버에서는 그 모양이 다시
 // 나지 않았다(docs/design/claude-mode.md «AO 대화는 ao attach 로 본다»). 그래서 창 표식이 없어진 경우도 여기서
 // 따로 본다 — auto 경로는 pane 표식만으로도 물러나야 한다.
+//
+// 그 세션이 목록·`mux status` 에서 그 AO 세션의 Claude 로 보이는지와, 그래도 `mux agent` 가 그 pane 을 Claude 로 집지
+// 않는지도 여기서 본다(TestAOAttachSessionShowsTheAOClaude) — 잇는 열쇠가 진짜 /proc 의 환경과 진짜 tmux 의 pane 옵션이다.
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +107,101 @@ func TestAOAttachSessionFollowsTheClientWithoutAPanel(t *testing.T) {
 					got, tmq("list-panes", "-t", target, "-F", "#{pane_id} #{pane_width} #{pane_start_command}"))
 			}
 		})
+	}
+}
+
+// statusRow 는 `mux status --json` 의 한 줄에서 이 시험이 보는 칸이다(cmd/mux 의 sessionJSON).
+type statusRow struct {
+	Name  string `json:"name"`
+	Tool  string `json:"tool"`
+	State string `json:"state"`
+	Since int64  `json:"since"`
+	PID   int    `json:"pid"`
+}
+
+func statusRowOf(t *testing.T, session string) (statusRow, bool) {
+	t.Helper()
+	out, err := exec.Command(muxBin, "status", "--json").Output()
+	if err != nil {
+		t.Fatalf("mux status --json: %v", err)
+	}
+	var rows []statusRow
+	if err := json.Unmarshal(out, &rows); err != nil {
+		t.Fatalf("mux status --json: %v\n%s", err, out)
+	}
+	for _, r := range rows {
+		if r.Name == session {
+			return r, true
+		}
+	}
+	return statusRow{}, false
+}
+
+// AO 세션을 ao attach 로 보는 세션(OpenAOAttach 의 ao-<id>)은 mux status 에서 그 AO 세션의 Claude 로 보인다 — 도구
+// claude, 상태(idle 은 "waiting" — sessionJSON 의 오래된 약속), 상태 파일의 시각, 그 Claude 의 pid. pane 에서 도는 것은
+// (가짜) ao 지만, 상태 파일·환경·pane 표식은 진짜 /proc 과 진짜 tmux 에서 읽는다.
+//
+// 그래도 mux agent 는 그 세션을 Claude pane 으로 집지 않는다. 그 pane 에 친 글은 ao attach 를 거쳐 AO 로 간다 —
+// 가짜 ao 는 한 줄을 읽으면 끝나므로, 글이 닿았다면 화면에 남고 세션이 닫힌다.
+//
+// AO Claude 흉내는 TestClaudeModeAttachesToAnAOSession 과 같다: 고아 sleep(AO_SESSION_ID 를 가진 환경)과 tmux 칸이
+// 없는 idle 상태 파일, cwd 는 임시 HOME 의 ~/.ao/data 아래.
+func TestAOAttachSessionShowsTheAOClaude(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("AO 세션 id 는 /proc/<pid>/environ 에서 읽는다 — Linux 만")
+	}
+	fakeAOOnPath(t)
+	const aoID = "e2e-ao-state"
+	dir := filepath.Join(home, ".ao", "data", "worktrees", "e2e", "orchestrator", "state")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pid := orphanSleep(t, "AO_SESSION_ID="+aoID)
+	conversationFile(t, pid, "sid-ao-state", "ao-state", dir, "")
+	var file struct {
+		StatusUpdatedAt int64 `json:"statusUpdatedAt"`
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".claude", "sessions", fmt.Sprintf("%d.json", pid)))
+	if err != nil || json.Unmarshal(data, &file) != nil || file.StatusUpdatedAt == 0 {
+		t.Fatalf("state file: %v %s", err, data)
+	}
+
+	if row, ok := statusRowOf(t, "ao-"+aoID); ok {
+		t.Fatalf("an ao attach session exists before OpenAOAttach: %+v", row)
+	}
+	name, err := tmux.OpenAOAttach(aoID, dir)
+	if err != nil {
+		t.Fatalf("OpenAOAttach: %v", err)
+	}
+	t.Cleanup(func() { tmq("kill-session", "-t", "="+name) })
+	target := "=" + name + ":"
+	eventually(t, "pane 이 ao attach 를 돌린다", 5*time.Second, func() bool {
+		return strings.Contains(screen(t, target), "fake ao attached to "+aoID)
+	})
+
+	row, ok := statusRowOf(t, name)
+	if !ok {
+		t.Fatalf("mux status --json has no %s", name)
+	}
+	want := statusRow{Name: name, Tool: "claude", State: "waiting", Since: file.StatusUpdatedAt, PID: pid}
+	if row != want {
+		t.Errorf("mux status --json %s = %+v\nwant %+v", name, row, want)
+	}
+
+	for _, r := range agentRows(t) {
+		if r.Session == name || r.PID == pid {
+			t.Errorf("mux agent ls picked the ao attach session as a Claude pane: %+v", r)
+		}
+	}
+	const typed = "e2e-must-not-reach-ao"
+	if _, stderr, code := muxAgent(t, "prompt", name, typed); code == 0 {
+		t.Errorf("mux agent prompt %s succeeded — it typed into the ao attach pane\n%s", name, stderr)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if strings.Contains(screen(t, target), typed) {
+		t.Errorf("the prompt text reached the ao attach pane:\n%s", screen(t, target))
+	}
+	if _, err, _ := runTmux("has-session", "-t", "="+name); err != nil {
+		t.Error("the ao attach session closed — something was typed into it")
 	}
 }

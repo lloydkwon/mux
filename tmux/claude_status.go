@@ -47,6 +47,9 @@ type ClaudeStatus struct {
 	SessionID  string
 	CWD        string // 대화 기록을 찾는 열쇠. processCwd 와 달리 Claude 가 시작한 폴더다
 	PID        int
+	// AOSessionID 는 이 상태를 tmux 세션에 건 열쇠가 Claude 의 tmux 칸이 아니라 ao attach 표식이라는 뜻이고, 그 AO
+	// 세션의 id 다(ao_attach.go 의 addAOViewerStatuses). 보통 Claude 는 빈 값이다.
+	AOSessionID string
 }
 
 // Elapsed reports how long the session has been in its current state. It
@@ -74,7 +77,9 @@ var (
 
 // ClaudeStatuses returns the live state of every Claude Code session, keyed by
 // the tmux session name it runs in. Sessions not running under tmux, and
-// sessions whose process is gone, are omitted. The returned map is shared and
+// sessions whose process is gone, are omitted — 예외는 AO 가 tmux 밖에서 몰고 있는
+// Claude 다. 그 AO 세션을 ao attach 로 보는 세션이 있으면 그 이름으로 싣는다
+// (addAOViewerStatuses, ClaudeStatus.AOSessionID). The returned map is shared and
 // must not be mutated. It is never nil.
 func ClaudeStatuses() map[string]ClaudeStatus {
 	claudeStatusCacheMu.Lock()
@@ -115,6 +120,9 @@ func scanClaudeStatuses() map[string]ClaudeStatus {
 	// above is what bounds it.
 	panes := paneSessions()
 
+	// tmux 칸이 없는 파일은 여기서는 걸 세션이 없다. 그중 AO 가 몰고 있는 Claude 만 그 AO 세션을 ao attach 로 보는
+	// 세션에 건다(addAOViewerStatuses) — 그 일은 이 목록이 빈 스캔에는 아무것도 하지 않는다.
+	var outside []claudeSessionFile
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -123,11 +131,19 @@ func scanClaudeStatuses() map[string]ClaudeStatus {
 		if err != nil {
 			continue // raced with the session exiting
 		}
-		status, ref, ok := parseClaudeStatus(data)
+		var sf claudeSessionFile
+		if err := json.Unmarshal(data, &sf); err != nil {
+			continue // torn write — skip this file, not the scan
+		}
+		if sf.Tmux == "" {
+			outside = append(outside, sf)
+			continue
+		}
+		status, ok := parseClaudeStatus(sf)
 		if !ok {
 			continue
 		}
-		session := claudeSessionName(ref, panes, status.PID)
+		session := claudeSessionName(sf.Tmux, panes, status.PID)
 		if session == "" {
 			continue
 		}
@@ -136,33 +152,33 @@ func scanClaudeStatuses() map[string]ClaudeStatus {
 		}
 		result[session] = status
 	}
+	addAOViewerStatuses(result, outside)
 
 	return result
 }
 
-// parseClaudeStatus decodes one session file and reports Claude's verbatim tmux
-// reference. Resolving that to a session name is the caller's job — it needs
-// the live pane list, which is one call for the whole scan rather than one per
-// file. ok is false for anything we cannot or should not display: a partially
-// written file, a session outside tmux, a dead process, or a status we don't
-// model.
-func parseClaudeStatus(data []byte) (status ClaudeStatus, tmuxRef string, ok bool) {
-	var sf claudeSessionFile
-	if err := json.Unmarshal(data, &sf); err != nil {
-		return ClaudeStatus{}, "", false // torn write — skip this file, not the scan
-	}
-
+// parseClaudeStatus turns one decoded session file into the state we display.
+// Resolving Claude's tmux reference to a session name is the caller's job — it
+// needs the live pane list, which is one call for the whole scan rather than one
+// per file. ok is false for anything we cannot or should not display: a session
+// outside tmux, a dead process, or a status we don't model.
+func parseClaudeStatus(sf claudeSessionFile) (ClaudeStatus, bool) {
 	if tmuxSessionName(sf.Tmux) == "" {
-		return ClaudeStatus{}, "", false
+		return ClaudeStatus{}, false
 	}
-	tmuxRef = sf.Tmux
+	return liveClaudeStatus(sf)
+}
+
+// liveClaudeStatus 는 parseClaudeStatus 에서 tmux 칸 검사만 뺀 것이다. tmux 밖 Claude 를 ao attach 세션에 걸 때
+// (addAOViewerStatuses)도 같은 규칙 — 살아 있는지, 모르는 상태, shell 강등, idle 의 마지막 작업 시각 — 을 쓴다.
+func liveClaudeStatus(sf claudeSessionFile) (status ClaudeStatus, ok bool) {
 	if !isAlive(sf.PID, sf.ProcStart) {
-		return ClaudeStatus{}, "", false // stale file from a crashed session
+		return ClaudeStatus{}, false // stale file from a crashed session
 	}
 
 	state := mapClaudeState(sf.Status)
 	if state == AIStateNone {
-		return ClaudeStatus{}, "", false
+		return ClaudeStatus{}, false
 	}
 	if state == AIStateShell {
 		state = demoteServerShell(sf.PID)
@@ -189,7 +205,7 @@ func parseClaudeStatus(data []byte) (status ClaudeStatus, tmuxRef string, ok boo
 	if sf.Status == "idle" {
 		status.LastActive = claudeLastActive(sf.SessionID, sf.CWD, status.Since)
 	}
-	return status, tmuxRef, true
+	return status, true
 }
 
 // claudeTaskName is the session name when Claude chose it, and empty when the

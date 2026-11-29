@@ -43,6 +43,12 @@ mux agent read govgen-plan --after "$T"
 파일이 흔해서(`water-quality:@4.%6` 와 `my-mux:@4.%6`), `claudeSessionName` 이 지금 서버의 pane 과
 프로세스 트리로 거른다.
 
+**ao attach 세션은 대상이 아니다.** 목록·패널·`mux status` 는 AO 세션을 보는 세션(`ao-<id>`)에 그 AO 오케스트레이터
+Claude 의 상태를 건다(ai-state.md «AO 화면을 보는 세션»). 그래도 `Agents` 는 `tmux` 칸이 있는 상태 파일만 보고 그 매핑을
+읽지 않는다 — 그 pane 에서 도는 것은 `ao attach` 라 거기 친 글은 AO 오케스트레이터의 입력이 된다. 그래서 그 세션 이름·
+pane id 는 «대상 없음»(1)이고, `mux serve` 의 그 카드에는 보내기 단추가 없다(`TestAgentsNeverPickAnAOViewer`, e2e
+`TestAOAttachSessionShowsTheAOClaude`).
+
 ## 상태 단어
 
 `working | blocked | idle | shell | unknown`. `AIState.String()` 을 쓰지 않는다 — 그것은

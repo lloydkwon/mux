@@ -70,6 +70,10 @@ type Session struct {
 	// without the pgrep chain, and `claude --resume` can pick the conversation
 	// up somewhere else.
 	AISessionID string
+	// AOSessionID 는 이 세션이 `ao attach` 로 보는 AO 세션의 id 다(ClaudeStatus.AOSessionID). 그때 위의 AI 상태는 이
+	// 세션의 pane 이 아니라 그 AO 세션의 Claude(AO 의 pty-host, tmux 밖) 것이다 — pane 에서 도는 것은 ao 다. 빈 값이면
+	// 보통 세션이다. 보관(p)과 토큰 읽기만 이것을 본다. 남의 pane 에 글을 치는 길은 Session 이 아니라 Agents() 를 쓴다.
+	AOSessionID string
 
 	// WindowIndex and PaneIndex locate a pane inside the session. They are
 	// strings because nothing does arithmetic on them and tmux may render either

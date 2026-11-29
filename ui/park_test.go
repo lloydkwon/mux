@@ -172,6 +172,26 @@ func TestParkKeyTakesOnlyAClaudeOrOpencodeSession(t *testing.T) {
 	}
 }
 
+// ao attach 세션은 Claude 세션으로 보이지만(그 AO 세션의 Claude 상태가 걸린다) 그 대화는 AO 가 쥐고 있다. 보관은
+// 세션을 닫고 나중에 claude --resume 으로 되살리는 일이라, 같은 대화 id 를 둘째 프로세스가 잡는다 — 확인 줄을
+// 띄우지 않고 이유를 말한다.
+func TestParkKeyRefusesAnAOAttachSession(t *testing.T) {
+	seams := stubParkSeams(t)
+	m := parkTestModel(0)
+	m.sessions = append(m.sessions, tmux.Session{Name: "ao-orch-1", Created: time.Now(), ActiveCommand: "sh",
+		AITool: "claude", AIState: tmux.AIStateReady, AIPID: 300, AOSessionID: "orch-1"})
+	m.applyFilter()
+	m.focusItemSession("ao-orch-1")
+	next, cmd := m.updateList(runeKey('p'))
+	got := next.(Model)
+	if got.mode != modeList || !strings.Contains(got.notice, "AO") || cmd != nil {
+		t.Errorf("p on an ao attach session: mode=%v notice=%q cmd=%v, want an AO notice and no prompt", got.mode, got.notice, cmd != nil)
+	}
+	if len(seams.parked) != 0 {
+		t.Errorf("parked %q", seams.parked)
+	}
+}
+
 func TestParkKeyIsOffForAnotherSource(t *testing.T) {
 	m := parkTestModel(0)
 	m.src = &claudeSource{}

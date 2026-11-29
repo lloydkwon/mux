@@ -754,6 +754,12 @@ rm -f "$HOOKOUT"
 LP=$(t -u list-panes -a -F '#{pane_dead} #{@mux_ao_attach} #{session_name}')
 ok "명령 목록의 표식이 새 pane 에 붙는다" "0 x-1 ao-x-1" "$(printf '%s\n' "$LP" | grep ' ao-x-1$')"
 ok "다른 세션의 pane 에는 표식이 없다(빈 칸)" "0  aobase" "$(printf '%s\n' "$LP" | grep ' aobase$')"
+# 상태 스캔도 같은 목록으로 AO Claude 의 상태를 건다(tmux/ao_attach.go 의 addAOViewerStatuses, ai-state.md). 열쇠가
+# 이름이 아니라 표식이라 사람이 이름을 바꾼 세션도 따라간다 — 이름을 바꿔도 pane 옵션은 그대로여야 한다.
+t rename-session -t "=ao-x-1" "ao-x-1 renamed"
+ok "이름을 바꾼 세션의 pane 도 표식을 지닌다" "0 x-1 ao-x-1 renamed" \
+	"$(t -u list-panes -a -F '#{pane_dead} #{@mux_ao_attach} #{session_name}' | grep ' ao-x-1 renamed$')"
+t rename-session -t "=ao-x-1 renamed" "ao-x-1"
 ok "창에 패널 끄기 표식이 붙는다" "1" "$(t show-options -wqv -t "=ao-x-1:" @mux_panel_off)"
 ok "창의 window-size 가 latest 다" "latest" "$(t show-options -wqv -t "=ao-x-1:" window-size)"
 SP=$(t split-window -d -P -F '#{pane_id}' -t "=ao-x-1:" "sleep 300")

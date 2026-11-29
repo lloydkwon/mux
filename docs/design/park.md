@@ -19,6 +19,11 @@
 - **다른 AI CLI 는 보관할 수 없다.** mux 가 대화 id 를 알아낼 수 있는 도구는 상태 파일을 쓰는 Claude 와,
   대화 목록을 API 로 내주는 opencode 둘이다(`tmux.ParkableTool`). 그 밖의 세션 행에서 `p` 는 notice 만
   띄우고, 창·pane·액션 행에서는 아무것도 하지 않는다.
+- **ao attach 세션은 Claude 세션으로 보여도 보관하지 않는다.** 그 세션에 걸린 상태는 AO 가 tmux 밖에서 몰고 있는
+  Claude 의 것이다(`Session.AOSessionID`, ai-state.md «AO 화면을 보는 세션»). 보관하면 그 세션을 닫고 나중에
+  `claude --resume` 으로 같은 대화 id 의 둘째 프로세스를 띄운다(claude-mode.md «AO 가 관리하는 대화»). `p` 는 확인
+  줄 없이 notice 로 거절한다(`TestParkKeyRefusesAnAOAttachSession`). 그 대화는 `--claude` 스캔에서 tmux 밖이라
+  `ParkSession` 에 닿아도 담을 대화가 없어 닫지 않는다(`TestClaudeRunsKeepTheAORowOutsideTmuxBesideAViewer`).
 - **한 세션에 둘이 섞여 있으면 둘 다 들어간다.** 대화마다 `tool` 을 적는다. 빈 값은 claude 다 — 이 필드가
   생기기 전의 보관함이 그대로 읽힌다.
 - **같은 세션의 셸·서버 pane 은 돌아오지 않는다.** 확인 줄이 «closes the session» 이라고 말하는 이유다.

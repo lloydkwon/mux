@@ -245,6 +245,7 @@ func parseLine(line string, statuses map[string]ClaudeStatus, screens map[string
 		s.AISince = st.Since
 		s.AILastActive = st.LastActive
 		s.AIPID = st.PID
+		s.AOSessionID = st.AOSessionID
 
 		// tmux's session path follows the *active pane*, which may be looking
 		// somewhere unrelated (a split shell, another repo). The AI's own cwd

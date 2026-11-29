@@ -172,7 +172,10 @@ Every tick is *stateless*: `sessionsLoadedMsg` replaces `m.sessions` wholesale a
   pane 표식 `@mux_ao_attach`, 창에는 `@mux_panel_off`(패널이 남으면 ao attach 가 끝나도 세션이 안 닫힌다)와 `window-size latest`.
   패널 훅은 두 표식을 **다** 본다(창 표식만 사라진 채 패널이 붙은 일이 있다), 만들 때의 훅은 표식보다 먼저 돌아 폭 80 만 막는다. 입양은 여전히 AO
   행을 건너뛴다(뒤에서 도는 attach 가 PTY 크기를 붙잡는다). (`TestOpenAOAttachSkipsASessionThatIsNotItsViewer`, e2e
-  `TestClaudeModeAttachesToAnAOSession`, claude-mode.md)
+  `TestClaudeModeAttachesToAnAOSession`, claude-mode.md) 그 세션에는 상태 스캔이 그 AO Claude 의 상태를 건다(열쇠는 environ 과
+  pane 표식, 살아 있는 AO Claude 가 있을 때만 스캔당 `list-panes -a` 한 번). 그 매핑을 `Agents()`(남의 pane 에 치는 길)와
+  `scanClaudeRuns`(입양·보관)에 들이지 않는다 — 친 글은 AO 로 가고, 보관은 둘째 프로세스를 띄운다(`TestAgentsNeverPickAnAOViewer`,
+  `TestClaudeRunsKeepTheAORowOutsideTmuxBesideAViewer`, ai-state.md «AO 화면을 보는 세션»).
 - **짝 합치기**: `break-pane` 금지, pane 하나뿐인 검토 세션은 거부, `join-pane -d`. (pair.md)
 - **패널 폭은 맞춤 창에서도 하나다.** VS Code·IntelliJ 터미널이 붙은 맞춤 창의 패널도 드래그를
   기억하고 저장 폭을 따른다. 고치는 손만 다르다 — resize-pane 이 아니라 자기 창의 fit 을 다시

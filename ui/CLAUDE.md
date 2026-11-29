@@ -5,7 +5,7 @@ tmux·파일·프로세스를 만지는 일은 `tea.Cmd` 로, 기능 스위치�
 
 | 파일 | 문서 (`docs/design/`) |
 |---|---|
-| `app.go` | tui.md, select-mode.md (틱은 루트 `CLAUDE.md`) |
+| `app.go` | tui.md, select-mode.md (틱은 루트 `CLAUDE.md`, 토큰 읽기·ao attach 세션의 `p` 거절은 ai-state.md·park.md) |
 | `tree.go`, `filter.go`, `preview.go`, `target.go`, `help.go`, `preferences.go`, `create.go`, `rename.go`, `confirm.go`, `order.go` | tui.md |
 | `list.go` | rendering.md, ai-state.md, note.md, tui.md |
 | `layout.go`, `styles.go` | rendering.md |

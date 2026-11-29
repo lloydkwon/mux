@@ -257,3 +257,23 @@ func FormatTokens(n int) string {
 func containsBytes(haystack, needle []byte) bool {
 	return strings.Contains(string(haystack), string(needle))
 }
+
+// SessionConversation 은 세션의 Claude 대화(id 와 Claude 가 시작한 폴더)를 찾는다 — 토큰 사용량(LoadTokenUsage)의
+// 열쇠다. 보통 세션은 pane 의 자식을 찾는 사슬(FindClaudeSession) 그대로다.
+//
+// ao attach 세션(s.AOSessionID)은 pane 의 자식이 ao 라 그 사슬로는 못 찾는다. 상태를 건 Claude(s.AIPID)의 상태 파일을
+// 바로 읽는다 — 틱(500ms)마다 부르는 길이라 프로세스를 띄우지 않는다. 그 파일은 상태가 바뀔 때마다 다시 쓰이므로
+// /clear 로 바뀐 대화 id 도 따라간다.
+func SessionConversation(s Session) (sessionID, cwd string, err error) {
+	if s.AOSessionID == "" || s.AIPID <= 0 {
+		return FindClaudeSession(s.PanePID)
+	}
+	sf, err := readClaudeSessionFile(s.AIPID)
+	if err != nil {
+		return "", "", err
+	}
+	if sf.SessionID == "" {
+		return "", "", fmt.Errorf("no claude session in the state file of pid %d", s.AIPID)
+	}
+	return sf.SessionID, sf.CWD, nil
+}

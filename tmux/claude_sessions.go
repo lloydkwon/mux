@@ -15,7 +15,9 @@ import (
 //
 // ClaudeStatuses (claude_status.go) reads the same directory and throws away
 // every file with no `tmux` field, because its job is to put a badge on a tmux
-// row and a session outside tmux has no row to sit on. Measured on this machine:
+// row and a session outside tmux has no row to sit on (AO 가 몰고 있는 대화만은 그 AO
+// 세션을 ao attach 로 보는 세션의 배지가 된다 — 이 스캔은 그 매핑을 쓰지 않고, AO 행은
+// 여기서 여전히 tmux 밖이다). Measured on this machine:
 // twelve live Claude processes, three of them under tmux — so that filter drops
 // three quarters of what is running the moment the user works anywhere else.
 //

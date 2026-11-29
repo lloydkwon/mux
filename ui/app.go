@@ -221,14 +221,15 @@ func (m Model) refreshPreviewCmd(key previewKey) tea.Cmd {
 	}
 }
 
-func loadTokenUsage(sessionName string, panePID int) tea.Cmd {
+func loadTokenUsage(s tmux.Session) tea.Cmd {
 	return func() tea.Msg {
-		sessionID, cwd, err := tmux.FindClaudeSession(panePID)
+		// ao attach 세션은 pane 의 자식이 ao 라 pgrep 사슬이 아니라 상태를 건 Claude 의 상태 파일로 찾는다.
+		sessionID, cwd, err := tmux.SessionConversation(s)
 		if err != nil {
-			return tokenUsageLoadedMsg{sessionName: sessionName}
+			return tokenUsageLoadedMsg{sessionName: s.Name}
 		}
 		usage, _ := tmux.LoadTokenUsage(sessionID, cwd)
-		return tokenUsageLoadedMsg{sessionName: sessionName, usage: usage}
+		return tokenUsageLoadedMsg{sessionName: s.Name, usage: usage}
 	}
 }
 
@@ -304,7 +305,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Cost tracking reads Claude's own JSONL logs, so it only pays off
 			// for Claude — any other tool would scan for a file that is not there.
 			if tool, ok := tmux.SessionAITool(*it.session); ok && tool.Name == "claude" {
-				cmds = append(cmds, loadTokenUsage(it.session.Name, it.session.PanePID))
+				cmds = append(cmds, loadTokenUsage(*it.session))
 			}
 		}
 		// Refresh windows/panes for expanded subtrees
@@ -566,6 +567,11 @@ func (m Model) updateList(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			it := m.currentItem()
 			if it == nil || it.kind != itemSession {
+				break
+			}
+			if it.session != nil && it.session.AOSessionID != "" {
+				// 보이는 Claude 는 AO 의 것이다. 보관하면 이 세션을 닫고 나중에 claude --resume 으로 둘째 프로세스를 띄운다.
+				m.notice = "AO runs this conversation (ao attach view) — nothing to park here"
 				break
 			}
 			if !parkableSessionRow(it) {

@@ -12,7 +12,7 @@
 | `proc.go` | ai-state.md, revive.md |
 | `claude_sessions.go` (`ExternalHolds` 는 «herdr 가 쥔 대화» 절) | claude-mode.md |
 | `claude_holders.go` (부모 사슬로 다른 tmux 서버·herdr 안의 대화를 가린다) | claude-mode.md «다른 tmux 서버·herdr 안의 대화는 부모 사슬로 가린다» |
-| `ao_attach.go` (AO 대화를 `ao attach` 로 보는 세션) | claude-mode.md «AO 대화는 `ao attach` 로 본다» |
+| `ao_attach.go` (AO 대화를 `ao attach` 로 보는 세션, 그 세션에 AO Claude 의 상태를 거는 `addAOViewerStatuses`) | claude-mode.md «AO 대화는 `ao attach` 로 본다», ai-state.md «AO 화면을 보는 세션», agent-api.md (그 세션은 대상이 아니다) |
 | `pair.go` | pair.md |
 | `park.go`, `park_opencode.go` | park.md |
 | `worktree.go` (`session.go` 의 `CurrentSessionName` 도) | worktree.md |
