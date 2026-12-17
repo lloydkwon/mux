@@ -63,7 +63,7 @@ Because `Session.ActiveCommand` only reflects the *active pane of the active win
   한 번(`liveAOViewer` 와 같은 목록, `aoViewers`)이고, 표식이 하나라도 있을 때만 그 Claude 들의 environ 을 읽는다. 캐시는
   프로세스마다라, TUI·패널(`mux watch`)마다 1초에 많아야 한 번, `mux border` 는 실행마다 한 번이다(그 길은 원래 스캔마다
   `list-panes -a` 를 한 번 부른다 — 둘이 된다). `listFormat` 이나 스캔의 기존 pane 목록(`paneSessions`, `Agents` 와
-  `--claude` 도 쓴다)에 칸을 더하는 길은 택하지 않았다 — 앞은 루트 `CLAUDE.md` 의 «되돌리기 쉬운 것들», 뒤는 남의 pane 에
+  `--claude` 도 쓴다)에 칸을 더하는 길은 택하지 않았다 — 앞은 `tmux/CLAUDE.md` 의 «되돌리기 쉬운 것들»(`listFormat` 줄), 뒤는 남의 pane 에
   글을 치는 길의 명령과 시험 목 키를 같이 바꾼다.
 - **남의 pane 에 글을 치는 길은 이 매핑을 쓰지 않는다.** `mux agent ls/prompt`, `PromptAgent`·`AnswerDialog`·`AnswerMulti`,
   `mux serve` 의 보내기, `mux task` 는 모두 `Agents()` 가 고른 `Agent` 만 받고, `Agents()` 는 `tmux` 칸이 있는 상태 파일만

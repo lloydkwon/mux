@@ -65,7 +65,7 @@ PhoneRow{session, state("working|approval|ready|shell|none"), glyph, age("41s"),
 ```
 
 - 세션은 패널의 `loadWatchSessions` 와 같다: `tmux.ListSessions()` 다음 `tmux.WithClaudeWork`.
-  둘 다 TTL·증분 캐시 뒤에 있다(루트 `CLAUDE.md` 의 표). `agents` 는 `tmux.Agents()` 를 세션별로 묶는다.
+  둘 다 TTL·증분 캐시 뒤에 있다(`tmux/CLAUDE.md` 의 표). `agents` 는 `tmux.Agents()` 를 세션별로 묶는다.
 - **값은 패널이 정하고, 모양은 폰이 정한다.** 순서(`sortByDisplayedAge`, AI 세션이 먼저), 상태 글리프(`aiGlyph`),
   나이(`sessionAge` → `compactAgo`), 승인 사유(`aiWaitingLabel`), 지금 하는 일(`AIWork`)은 패널과 같은 함수가
   계산한다 — 두 번째 판정을 두면 패널 옆에서 어긋난다. 패널의 줄 렌더러(`notifyLines`)는 쓰지 않는다.
