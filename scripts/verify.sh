@@ -116,16 +116,22 @@ else
 	if [ -n "$subjects" ]; then
 		# \p{Hangul} 은 UTF-8 로캘에서만 글자 단위로 맞는다 — 훅·CI 의 C 로캘에서도 같게 고정한다.
 		# grep 종료 코드: 0 안 맞는 줄 있음 · 1 없음 · 2 판정 불가(로캘이나 -P 가 없다). 판정 불가를 통과로 두지 않는다.
-		bad=$(printf '%s\n' "$subjects" |
-			LC_ALL=C.UTF-8 grep -vP '^\S+ (feat|fix|refactor|docs|test|chore|perf|ci)(\([^)]+\))?!?: .*\p{Hangul}')
+		# macOS 의 BSD grep 에는 -P 가 없어 같은 정규식을 perl 이 본다(-CSD 가 UTF-8 로 읽는다, 종료 코드는 grep 과 같다).
+		subject_re='^\S+ (feat|fix|refactor|docs|test|chore|perf|ci)(\([^)]+\))?!?: .*\p{Hangul}'
+		if [ "$(uname -s)" = Darwin ]; then
+			bad=$(printf '%s\n' "$subjects" |
+				RE="$subject_re" perl -CSD -ne 'BEGIN { $re = $ENV{RE}; utf8::decode($re) } if (!/$re/) { print; $n++ } END { exit($n ? 0 : 1) }')
+		else
+			bad=$(printf '%s\n' "$subjects" | LC_ALL=C.UTF-8 grep -vP "$subject_re")
+		fi
 		grep_rc=$?
-		[ "$grep_rc" -gt 1 ] && die "커밋 메시지를 판정하지 못했다 (grep 종료 코드 $grep_rc — C.UTF-8 로캘과 grep -P 가 있어야 한다)"
+		[ "$grep_rc" -gt 1 ] && die "커밋 메시지를 판정하지 못했다 (grep 종료 코드 $grep_rc — C.UTF-8 로캘과 grep -P, macOS 는 perl 이 있어야 한다)"
 	fi
 	if [ -n "$bad" ]; then
 		{ echo "=== 커밋 메시지: 형식에 안 맞는 커밋"; echo "$bad"; } >>"$log"
-		finish_step "커밋 메시지" 1 "$n개 중 $(echo "$bad" | wc -l)개가 '<type>(범위): 한국어 설명' 이 아니다"
+		finish_step "커밋 메시지" 1 "${n}개 중 $(echo "$bad" | wc -l | tr -d " ")개가 '<type>(범위): 한국어 설명' 이 아니다"
 	fi
-	finish_step "커밋 메시지" 0 "origin/main 뒤 $n개 모두 형식에 맞음"
+	finish_step "커밋 메시지" 0 "origin/main 뒤 ${n}개 모두 형식에 맞음"
 fi
 
 # 2. gofmt — 추적되는 .go 파일 전부

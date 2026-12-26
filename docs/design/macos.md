@@ -79,6 +79,7 @@ macOS 에서도 맞지만, 시험이 프로세스 흉내로 `sleep` 에 환경�
 
 ## 시험 장치
 
+- `scripts/verify.sh` — 커밋 메시지 판정의 `grep -P` 는 macOS(BSD grep)에 없어 같은 정규식을 perl 이 본다. bash 3.2 는 `$n개` 처럼 변수 뒤에 붙은 한글을 이름으로 읽어 `${n}` 으로 쓴다.
 - `scripts/tmux-assumptions.sh` — `pty_run`(util-linux `script -qfc CMD LOG` / BSD `script -qF LOG sh -c CMD`; macOS 의
   script 는 stdin 이 FIFO 면 바로 끝나서 `cat` 으로 파이프를 잇는다), `now_ns`(BSD date 에 `%N` 이 없다), `real_path`
   (`mktemp -d` 는 `/var/folders/…` 이고 tmux·셸은 `/private/var/…` 를 적는다), `wc -l` 의 앞 빈칸, `ps --ppid` 대신
