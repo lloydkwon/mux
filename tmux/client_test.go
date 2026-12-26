@@ -1,10 +1,11 @@
 package tmux
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -202,8 +203,8 @@ func TestParseClientLineMarksOwn(t *testing.T) {
 // VS Code 에서 30분 일하는 동안 끊겼다(2026-10-14, clients.log 14:38·15:29).
 // 다른 기기에서 ssh 로 붙은 것은 sshd 가 터미널 표시를 넘기지 않으므로 여전히 후보다.
 func TestHasTerminalEnvRecognisesLocalTerminals(t *testing.T) {
-	if _, err := os.Stat("/proc/self/environ"); err != nil {
-		t.Skip("/proc 가 없다 — 판별은 이 환경에서 «모름»(false)이다")
+	if _, ok := procEnviron(os.Getpid()); !ok {
+		t.Skip("이 OS 에서는 환경을 읽지 않는다 — 판별은 «모름»(false)이다")
 	}
 	cases := []struct {
 		name string
@@ -219,13 +220,12 @@ func TestHasTerminalEnvRecognisesLocalTerminals(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cmd := exec.Command("sleep", "30")
-			cmd.Env = c.env
+			cmd := envSleeper(c.env)
 			if err := cmd.Start(); err != nil {
 				t.Fatalf("start: %v", err)
 			}
 			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-			waitForExec(t, cmd.Process.Pid, "sleep")
+			waitForExec(t, cmd.Process.Pid, envSleeperComm())
 			if got := hasTerminalEnv(cmd.Process.Pid); got != c.want {
 				t.Errorf("hasTerminalEnv(%v) = %v, want %v", c.env, got, c.want)
 			}
@@ -233,18 +233,46 @@ func TestHasTerminalEnvRecognisesLocalTerminals(t *testing.T) {
 	}
 }
 
+// envSleeper 는 환경이 env 뿐인(그리고 자신을 잠들게 하는 표식) 이 시험 바이너리를 잠재운다. /bin/sleep 을 쓰지 않는
+// 것은 macOS 가 Apple 서명 바이너리의 환경을 sysctl 에도 ps eww 에도 보이지 않기 때문이다(2026-12-26 실측, macOS 27).
+// tmux 클라이언트처럼 직접 깐 프로그램의 환경은 보인다.
+func envSleeper(env []string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperEnvSleeper$")
+	cmd.Env = append(append([]string{}, env...), envSleeperMarker)
+	return cmd
+}
+
+const envSleeperMarker = "MUX_TEST_ENV_SLEEPER=1"
+
+// envSleeperComm 은 envSleeper 가 exec 한 뒤의 comm 이다 — 커널이 15바이트(리눅스)·16바이트(macOS)에서 자른다.
+func envSleeperComm() string {
+	comm := filepath.Base(os.Args[0])
+	if len(comm) > 15 {
+		comm = comm[:15]
+	}
+	return comm
+}
+
+// TestHelperEnvSleeper 는 시험이 아니라 envSleeper 의 몸이다.
+func TestHelperEnvSleeper(t *testing.T) {
+	if os.Getenv("MUX_TEST_ENV_SLEEPER") != "1" {
+		t.Skip("envSleeper 가 띄울 때만 돈다")
+	}
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
+}
+
 // waitForExec waits until pid has exec'd into the named program and its new
-// environment is readable. Before exec its /proc environ is still the parent's
-// — the test process's own, which may well carry TERM_PROGRAM — and measured,
-// for a moment after comm changes it reads back empty.
+// environment is readable. Before exec its environ is still the parent's
+// — the test process's own, which may well carry TERM_PROGRAM — and measured
+// on Linux, for a moment after comm changes it reads back empty.
 func waitForExec(t *testing.T, pid int, comm string) {
 	t.Helper()
-	dir := "/proc/" + strconv.Itoa(pid) + "/"
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		b, err := os.ReadFile(dir + "comm")
-		env, err2 := os.ReadFile(dir + "environ")
-		if err == nil && err2 == nil && strings.TrimSpace(string(b)) == comm && len(env) > 0 {
+		st, ok := procStatus(pid)
+		env, ok2 := procEnviron(pid)
+		if ok && ok2 && strings.HasPrefix(comm, st.comm) && st.comm != "" && bytes.Contains(env, []byte(envSleeperMarker)) {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

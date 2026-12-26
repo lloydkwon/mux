@@ -125,7 +125,7 @@ func taskWorktreeID(main, path string) (string, bool) {
 
 // taskReposFile 은 볼 저장소 목록이다. 상태가 아니라 설정이고, 테스트가 바꾼다.
 var taskReposFile = func() (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := ConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find config directory: %w", err)
 	}
@@ -362,7 +362,15 @@ func sessionInWorktree(path, worktree string) bool {
 		return true
 	}
 	real, err := filepath.EvalSymlinks(path)
-	return err == nil && underDir(real, worktree)
+	if err != nil {
+		return false
+	}
+	if underDir(real, worktree) {
+		return true
+	}
+	// worktree 쪽도 심링크 아래일 수 있다 — macOS 의 /var·/tmp 는 /private 아래로 가는 심링크다.
+	realWT, err := filepath.EvalSymlinks(worktree)
+	return err == nil && underDir(real, realWT)
 }
 
 // find 는 id 의 작업들이다. 둘 이상이면 저장소가 다른 같은 id 다.

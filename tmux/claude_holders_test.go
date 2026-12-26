@@ -7,24 +7,27 @@ import (
 )
 
 // /proc/<pid>/stat 의 둘째 칸(comm)은 괄호에 싸여 있고 공백·괄호를 품을 수 있다 — tmux 서버의 comm 이 곧
-// «tmux: server» 다(2026-11-29 실측). 마지막 «)» 뒤가 셋째 칸(상태), 넷째 칸이 ppid 다.
-func TestParseStatLinkReadsCommAndParent(t *testing.T) {
+// «tmux: server» 다(2026-11-29 실측). 마지막 «)» 뒤가 셋째 칸(상태), 넷째 칸이 ppid, 22번째가 시작 시각이다.
+func TestParseProcStatReadsCommParentAndStart(t *testing.T) {
+	const tail = " 0 -1 4194624 0 0 0 0 0 0 0 0 20 0 1 0 98765 0 0"
 	for _, tc := range []struct {
-		stat string
-		comm string
-		ppid int
-		ok   bool
+		stat   string
+		comm   string
+		ppid   int
+		start  string
+		zombie bool
+		ok     bool
 	}{
-		{stat: "1747499 (tmux: server) S 1989 1747499 1747499 0 -1 4194624", comm: "tmux: server", ppid: 1989, ok: true},
-		{stat: "314038 (herdr) S 1989 314038 314038 0 -1", comm: "herdr", ppid: 1989, ok: true},
-		{stat: "42 (a) (b)) R 7 42 42", comm: "a) (b)", ppid: 7, ok: true},
-		{stat: "42 no-parens S 7", ok: false},
-		{stat: "42 (x) S", ok: false},
+		{stat: "1747499 (tmux: server) S 1989 1747499 1747499" + tail, comm: "tmux: server", ppid: 1989, start: "98765", ok: true},
+		{stat: "314038 (herdr) S 1989 314038 314038" + tail, comm: "herdr", ppid: 1989, start: "98765", ok: true},
+		{stat: "42 (a) (b)) Z 7 42 42" + tail, comm: "a) (b)", ppid: 7, start: "98765", zombie: true, ok: true},
+		{stat: "42 no-parens S 7" + tail, ok: false},
+		{stat: "42 (x) S 7 42 42 0", ok: false},
 		{stat: "", ok: false},
 	} {
-		comm, ppid, ok := parseStatLink([]byte(tc.stat))
-		if comm != tc.comm || ppid != tc.ppid || ok != tc.ok {
-			t.Errorf("parseStatLink(%q) = %q %d %v, want %q %d %v", tc.stat, comm, ppid, ok, tc.comm, tc.ppid, tc.ok)
+		st, ok := parseProcStat([]byte(tc.stat))
+		if st.comm != tc.comm || st.ppid != tc.ppid || st.start != tc.start || st.zombie != tc.zombie || ok != tc.ok {
+			t.Errorf("parseProcStat(%q) = %+v %v, want %q %d %q %v %v", tc.stat, st, ok, tc.comm, tc.ppid, tc.start, tc.zombie, tc.ok)
 		}
 	}
 }
@@ -89,10 +92,10 @@ func TestForeignServerLabelTrustsTMUXOnlyForThatServer(t *testing.T) {
 	}
 }
 
-// 진짜 /proc 으로 이 시험 프로세스의 사슬을 읽는다 — 첫 고리는 부모이고, 자기 자신은 들지 않는다.
+// 진짜 프로세스 표로 이 시험 프로세스의 사슬을 읽는다 — 첫 고리는 부모이고, 자기 자신은 들지 않는다.
 func TestReadProcAncestorsWalksTheRealParentChain(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("부모 사슬은 /proc 에서 읽는다 — Linux 만")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("부모 사슬은 Linux(/proc)와 macOS(sysctl)에서만 읽는다")
 	}
 	chain := readProcAncestors(os.Getpid())
 	if len(chain) == 0 {

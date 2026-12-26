@@ -148,7 +148,7 @@ func statusRowOf(t *testing.T, session string) (statusRow, bool) {
 // 없는 idle 상태 파일, cwd 는 임시 HOME 의 ~/.ao/data 아래.
 func TestAOAttachSessionShowsTheAOClaude(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("AO 세션 id 는 /proc/<pid>/environ 에서 읽는다 — Linux 만")
+		t.Skip("AO Claude 흉내(고아 sleep)의 환경은 Linux 에서만 보인다 — macOS 는 Apple 서명 바이너리의 환경을 가린다")
 	}
 	fakeAOOnPath(t)
 	const aoID = "e2e-ao-state"

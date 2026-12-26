@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -57,6 +58,11 @@ func run(m *testing.M) int {
 	tmp, err := os.MkdirTemp("", "mux-e2e-")
 	if err != nil {
 		panic(err)
+	}
+	// macOS 의 임시 폴더는 /var/folders/… 인데 /var 는 /private/var 로 가는 심링크다. tmux·git·셸은 푼 길을 적으므로
+	// 처음부터 푼 길로 일한다 — 아니면 «같은 폴더» 를 비교하는 단언이 모두 글자에서 어긋난다.
+	if real, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = real
 	}
 	defer func() {
 		// 못 지우면 알린다 — 조용히 넘어가서 /tmp/mux-e2e-* 가 60개·2.6GB 쌓인 적이 있다(2026-11-17~23).
@@ -348,6 +354,15 @@ func attach(t *testing.T, session string, cols, rows int, vscode bool) *client {
 // 터미널과 같은 편집기 클라이언트로 본다.
 const jetbrainsMarker = "TERMINAL_EMULATOR=JetBrains-JediTerm"
 
+// scriptCommand 는 inner 를 /bin/sh 로 가짜 터미널 안에서 돌리는 script(1) 이다. util-linux 의 script 는 -c 로 명령을
+// 받고 -e 로 그 종료 코드를 돌려주며, BSD(macOS)의 script 는 파일 뒤에 명령을 그대로 받는다(-e 가 없다).
+func scriptCommand(inner string) *exec.Cmd {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("script", "-q", "/dev/null", "/bin/sh", "-c", inner)
+	}
+	return exec.Command("script", "-q", "-e", "-c", inner, "/dev/null")
+}
+
 // attachAs 는 attach 와 같되 클라이언트 환경의 표식(marker)을 직접 고른다.
 func attachAs(t *testing.T, session string, cols, rows int, marker string) *client {
 	t.Helper()
@@ -357,7 +372,7 @@ func attachAs(t *testing.T, session string, cols, rows int, marker string) *clie
 	// stderr — measured as a client that silently never appeared. Pin the
 	// shell to sh and quote the target anyway.
 	inner := fmt.Sprintf(`stty cols %d rows %d; exec tmux -S %s attach-session -t "=%s"`, cols, rows, sock, session)
-	cmd := exec.Command("script", "-q", "-e", "-c", inner, "/dev/null")
+	cmd := scriptCommand(inner)
 	env := []string{"TERM=xterm-256color", "SHELL=/bin/sh"}
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "TERM_PROGRAM=") || strings.HasPrefix(kv, "WT_SESSION=") ||
@@ -959,7 +974,9 @@ func TestResurrectedPanelGhostIsRemoved(t *testing.T) {
 	// 그리고 사용자가 뭔가 돌리는 중인 셸 하나 — 이건 무슨 모양이든 살려야 한다.
 	busy := filepath.Join(filepath.Dir(contents), "pane-e2e-ghost:1.2")
 	os.WriteFile(busy, []byte(" 🔔 AI 세션\n"), 0o644)
-	tm(t, "split-window", "-d", "-h", "-t", win, fmt.Sprintf("cat '%s'; exec /bin/sh -c 'sleep 30'", busy))
+	// «; true» 는 셸이 sleep 을 자식으로 두게 한다 — macOS 의 /bin/sh(bash)는 명령 하나뿐인 -c 를 포크 없이 exec 해서,
+	// 그러면 pane 의 프로세스가 자식 없는 sleep 이 되어 «아무것도 안 돌리는 셸» 과 구별되지 않는다.
+	tm(t, "split-window", "-d", "-h", "-t", win, fmt.Sprintf("cat '%s'; exec /bin/sh -c 'sleep 30; true'", busy))
 	eventually(t, "가짜 유령 둘", 5*time.Second, func() bool { return paneCount(t, win) == 4 })
 
 	panelAuto(t, "e2e-ghost")

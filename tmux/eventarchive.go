@@ -60,7 +60,7 @@ type eventArchive struct {
 }
 
 func defaultEventArchivePath() (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := ConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find config directory: %w", err)
 	}

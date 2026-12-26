@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/lloydkwon/mux/serve"
+	"github.com/lloydkwon/mux/tmux"
 )
 
 // newServeCmd 는 `mux serve` — 폰 브라우저용 원격 화면이다(docs/design/serve.md).
@@ -105,7 +106,7 @@ tries delete it. The running mux serve reads it from the file next to
 // muxConfigFile 은 ~/.config/mux 안의 파일 자리다 — 받아쓰기 용어 파일(dictation.txt, 없어도 된다)과 받아쓰기
 // 기록(dictation-log.jsonl).
 func muxConfigFile(name string) string {
-	dir, err := os.UserConfigDir()
+	dir, err := tmux.ConfigDir()
 	if err != nil {
 		return ""
 	}

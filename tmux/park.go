@@ -72,7 +72,7 @@ var parkedFile = defaultParkedPath
 var parkExitTimeout = 3 * time.Second
 
 func defaultParkedPath() (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := ConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find config directory: %w", err)
 	}

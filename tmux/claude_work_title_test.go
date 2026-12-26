@@ -551,6 +551,7 @@ func TestRunWorkTitleModelPassesTheInputOnStdin(t *testing.T) {
 		t.Errorf("tmux 환경이 남았다:\n%s", text)
 	}
 	dir, _ := workTitleDir()
+	dir, _ = filepath.EvalSymlinks(dir) // macOS 의 임시 폴더는 /var → /private/var 심링크 아래라 pwd 가 푼 길을 적는다
 	if !strings.Contains(text, "pwd="+dir) {
 		t.Errorf("프로젝트 밖에서 돌지 않았다:\n%s", text)
 	}

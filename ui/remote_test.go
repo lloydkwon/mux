@@ -10,8 +10,20 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+// shortTempDir 는 유닉스 소켓을 둘 만큼 짧은 임시 폴더다. 소켓 경로는 104바이트(macOS)·108바이트(Linux)까지이고, macOS
+// 의 t.TempDir() 은 /var/folders/… 아래라 시험 이름을 붙이면 그 한도를 넘는다(bind: invalid argument).
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "mux-ui-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func TestRemoteAttachRoundTrip(t *testing.T) {
-	sock := t.TempDir() + "/tui.sock"
+	sock := shortTempDir(t) + "/tui.sock"
 	orig := remoteSocketPath
 	remoteSocketPath = func() string { return sock }
 	t.Cleanup(func() { remoteSocketPath = orig })
@@ -73,7 +85,7 @@ func TestRemoteSocketPathLeavesTmp(t *testing.T) {
 // TestServeRemoteCreatesItsDirectory는 홈 아래로 옮기며 생긴 새 전제를 지킨다:
 // ~/.config/mux 가 아직 없는 첫 실행에서도 리스너가 떠야 한다.
 func TestServeRemoteCreatesItsDirectory(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "mux", "tui.sock")
+	sock := filepath.Join(shortTempDir(t), "mux", "tui.sock")
 	orig := remoteSocketPath
 	remoteSocketPath = func() string { return sock }
 	t.Cleanup(func() { remoteSocketPath = orig })

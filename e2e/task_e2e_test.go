@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -134,8 +135,29 @@ func claudeIn(t *testing.T, dir string) int {
 // running 은 프로세스가 돌고 있는지 본다. 끝났는데 거두어지지 않은 것(좀비)은 도는 것이 아니다 — init 없는 컨테이너에서는
 // 그대로 남는다.
 func running(pid int) bool {
+	if runtime.GOOS == "darwin" {
+		// ps 의 stat 첫 글자 Z 가 좀비다. 없는 pid 면 ps 가 실패한다.
+		out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		st := strings.TrimSpace(string(out))
+		return err == nil && st != "" && !strings.HasPrefix(st, "Z")
+	}
 	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	return err == nil && !strings.Contains(string(stat), ") Z ")
+}
+
+// shortTempDir 는 tmux 소켓을 둘 만큼 짧은 임시 폴더다. 소켓 경로는 104바이트(macOS)·108바이트(Linux)까지이고, macOS 의
+// t.TempDir() 은 /private/var/folders/… 아래라 그 한도를 넘는다(tmux 가 «File name too long» 으로 거절한다).
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "mux-e2e-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
+	}
+	return dir
 }
 
 func commitFile(t *testing.T, dir, name string) {
@@ -370,7 +392,7 @@ func TestTaskDoneFromAForeignEnvironment(t *testing.T) {
 
 	// 다른 소켓: 서버가 없는 것처럼 보인다. 기억은 패널·TUI 가 해 두는 것이다.
 	tmux.RememberServer()
-	emptyDir := t.TempDir()
+	emptyDir := shortTempDir(t)
 	elsewhere := []string{"-TMUX", "TMUX_TMPDIR=" + emptyDir}
 	if _, errOut, code := muxTaskEnv(t, repo, elsewhere, "done", "env1", "--force"); code != 1 || !strings.Contains(errOut, sock) {
 		t.Errorf("다른 소켓에서 done: exit %d, %q", code, errOut)

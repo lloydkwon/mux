@@ -140,8 +140,8 @@ echo '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[{"pane_id":
 // 파일에는 그 서버의 pane 이 적혀 있다(Claude 는 tmux 안에서 TMUX 를 보고 적는다) — 이 서버에는 없는 pane 이라
 // «tmux 밖» 으로 읽혔다. 판정은 그 프로세스의 부모 사슬이 하고(tmux/claude_holders.go), 그 사슬은 둘째 서버다.
 func TestClaudeModeLeavesConversationsInAnotherTmuxServerAlone(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("부모 사슬은 /proc 에서 읽는다 — Linux 만")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("부모 사슬은 Linux(/proc)와 macOS(sysctl)에서만 읽는다")
 	}
 	fakeClaude(t)
 	dir := filepath.Join(home, "proj-other-server")
@@ -218,8 +218,14 @@ exit 1
 	tm(t, "send-keys", "-t", tui, "Enter")
 	tm(t, "send-keys", "-t", tui, "g")
 	tm(t, "send-keys", "-t", tui, "Enter")
+	// macOS 는 Apple 서명 바이너리(여기서 대화 흉내인 /bin/sleep)의 환경을 가려 TMUX 의 소켓을 못 읽는다 — 그때 mux 는
+	// 서버를 pid 로 말한다(foreignServerLabel). 진짜 Claude(node)의 환경은 보인다.
+	held := "held by another tmux server (" + f[2] + ")"
+	if runtime.GOOS == "darwin" {
+		held = "held by another tmux server ("
+	}
 	eventually(t, "Enter 를 거절하고 상태 줄에 쥔 서버를 남긴다", 5*time.Second, func() bool {
-		return strings.Contains(screen(t, tui), "held by another tmux server ("+f[2]+")")
+		return strings.Contains(screen(t, tui), held)
 	})
 	if _, err, _ := runTmux("has-session", "-t", "=other-server-conv"); err == nil {
 		t.Error("Enter 가 다른 tmux 서버의 대화를 여기서 이어 열었다")
@@ -232,7 +238,7 @@ exit 1
 // ao 는 가짜다: `attach --help` 는 0, `attach <id>` 는 한 줄을 읽어 그 값으로 끝난다.
 func TestClaudeModeAttachesToAnAOSession(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("AO 세션 id 는 /proc/<pid>/environ 에서 읽는다 — Linux 만")
+		t.Skip("AO Claude 흉내(고아 sleep)의 환경은 Linux 에서만 보인다 — macOS 는 Apple 서명 바이너리의 환경을 가린다")
 	}
 	const aoID = "e2e-ao-1"
 	const viewer = "ao-" + aoID

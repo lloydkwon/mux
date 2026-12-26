@@ -360,7 +360,7 @@ tmux가 보는 PATH에 `mux`가 없다면 절대경로를 쓰세요 — 버전 �
 ## 요구사항
 
 - tmux (팝업 모드는 3.2+)
-- Linux 또는 macOS
+- Linux 또는 macOS. 설정은 둘 다 `~/.config/mux`(`$XDG_CONFIG_HOME` 이 있으면 `$XDG_CONFIG_HOME/mux`)에 둡니다. macOS 에서 예전 자리(`~/Library/Application Support/mux`)에 있던 설정은 새 바이너리를 처음 실행할 때 옮겨집니다. 왼쪽 클릭으로 이미 열린 편집기 창을 올리는 기능은 아직 Linux 만 됩니다.
 
 ## 기여
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"strconv"
 	"strings"
 	"syscall"
 )
@@ -15,12 +14,12 @@ var isAlive = processAlive
 
 // processAlive reports whether pid is a live process.
 //
-// A zombie is not one. It answers signal 0 and keeps its /proc entry, start time included, until its parent reaps it —
-// and where PID 1 reaps nothing (a container started without an init) an orphan stays that way for good.
+// A zombie is not one. It answers signal 0 and keeps its process entry, start time included, until its parent reaps
+// it — and where PID 1 reaps nothing (a container started without an init) an orphan stays that way for good.
 //
-// When procStart is non-empty and /proc is available, it is compared against
-// the process's recorded start time to guard against PID reuse. Systems
-// without /proc (macOS) skip that check and decide on existence alone.
+// When procStart is non-empty it is compared against the process's start time (procStat.start, the same form Claude
+// Code records: /proc ticks on Linux, a UTC lstart on macOS) to guard against PID reuse. Where the start time cannot be
+// read the existence check stands on its own.
 func processAlive(pid int, procStart string) bool {
 	if pid <= 0 {
 		return false
@@ -33,14 +32,14 @@ func processAlive(pid int, procStart string) bool {
 		// EPERM means the process exists but is owned by another user.
 		return errors.Is(err, os.ErrPermission)
 	}
-	fields, ok := readProcStat(pid)
+	st, ok := procStatus(pid)
 	if !ok {
-		return true // no /proc — the existence check stands on its own
+		return true // cannot be asked — the existence check stands on its own
 	}
-	if fields[0] == "Z" {
+	if st.zombie {
 		return false
 	}
-	return procStart == "" || fields[19] == procStart
+	return procStart == "" || sameProcStart(procStart, st.start)
 }
 
 // shellJobCmdlines returns the command lines of Claude's own shell jobs under
@@ -48,26 +47,20 @@ func processAlive(pid int, procStart string) bool {
 // Code's Bash tool launches them. Other children — MCP servers, helpers — are
 // deliberately excluded, since they say nothing about whether a turn is over.
 //
-// Returns nil where /proc is unavailable (macOS) or nothing matches, which the
+// Returns nil where the children cannot be listed or nothing matches, which the
 // caller must read as "no information" rather than "no jobs".
 func shellJobCmdlines(pid int) []string {
-	if pid <= 0 {
+	kids, ok := procChildren(pid)
+	if !ok {
 		return nil
 	}
-	p := strconv.Itoa(pid)
-	data, err := os.ReadFile("/proc/" + p + "/task/" + p + "/children")
-	if err != nil {
-		return nil
-	}
-
 	var cmds []string
-	for _, child := range strings.Fields(string(data)) {
-		raw, err := os.ReadFile("/proc/" + child + "/cmdline")
-		if err != nil {
+	for _, child := range kids {
+		argv, ok := procArgv(child)
+		if !ok {
 			continue // the child exited between listing and reading
 		}
-		// cmdline separates argv with NULs.
-		cmd := strings.ReplaceAll(string(raw), "\x00", " ")
+		cmd := strings.Join(argv, " ")
 		if strings.Contains(cmd, "shell-snapshots/") {
 			cmds = append(cmds, cmd)
 		}
@@ -81,14 +74,12 @@ func shellJobCmdlines(pid int) []string {
 // The comparison is exact, not a substring: "TERM_PROGRAM=vscode" must not also
 // match "TERM_PROGRAM=vscode-insiders".
 //
-// False where /proc is unavailable (macOS) or the process is gone — callers
-// must read that as "unknown", never as "no".
+// False where the environment cannot be read (another user's process, an OS
+// that does not say) or the process is gone — callers must read that as
+// "unknown", never as "no".
 func procEnvHas(pid int, marker string) bool {
-	if pid <= 0 {
-		return false
-	}
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
-	if err != nil {
+	data, ok := procEnviron(pid)
+	if !ok {
 		return false
 	}
 	for _, entry := range bytes.Split(data, []byte{0}) {
@@ -103,13 +94,10 @@ func procEnvHas(pid int, marker string) bool {
 // prefix — for variables whose value is irrelevant, e.g. "WT_SESSION=" which
 // Windows Terminal sets to a fresh GUID per tab.
 //
-// False where /proc is unavailable or the process is gone — "unknown", not "no".
+// False where the environment cannot be read or the process is gone — "unknown", not "no".
 func procEnvHasPrefix(pid int, prefix string) bool {
-	if pid <= 0 {
-		return false
-	}
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
-	if err != nil {
+	data, ok := procEnviron(pid)
+	if !ok {
 		return false
 	}
 	for _, entry := range bytes.Split(data, []byte{0}) {
@@ -121,69 +109,40 @@ func procEnvHasPrefix(pid int, prefix string) bool {
 }
 
 // procEnvValue returns the value of the named environment variable of pid, or
-// "" where /proc is unavailable, the process is gone, or the variable is unset.
+// "" where the environment cannot be read, the process is gone, or the variable is unset.
 func procEnvValue(pid int, name string) string {
-	if pid <= 0 {
-		return ""
-	}
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
-	if err != nil {
+	data, ok := procEnviron(pid)
+	if !ok {
 		return ""
 	}
 	return envValue(data, name)
 }
 
-// processCwd returns pid's current working directory, or "" where /proc is
-// unavailable or the process is gone.
+// processCwd returns pid's current working directory, or "" where it cannot
+// be read or the process is gone.
 func processCwd(pid int) string {
-	if pid <= 0 {
-		return ""
-	}
-	cwd, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
-	if err != nil {
-		return ""
-	}
+	cwd, _ := procCwd(pid)
 	return cwd
 }
 
-// readProcStart returns field 22 (starttime) of /proc/<pid>/stat, the value
-// Claude Code records as "procStart". ok is false when /proc is unavailable
-// or the process is gone.
+// readProcStart returns the start time of pid in the form Claude Code records
+// as "procStart" (procStat.start). ok is false when it cannot be read or the
+// process is gone.
 func readProcStart(pid int) (string, bool) {
-	fields, ok := readProcStat(pid)
+	st, ok := procStatus(pid)
 	if !ok {
 		return "", false
 	}
-	return fields[19], true
+	return st.start, true
 }
 
-// readProcStat returns /proc/<pid>/stat from field 3 (state) on, at least up to
-// field 22 (starttime, index 19).
-func readProcStat(pid int) ([]string, bool) {
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return nil, false
-	}
-	// Field 2 (comm) may itself contain spaces and parentheses, so fields are
-	// counted from after the final ')' — field 3 lands at index 0.
-	i := bytes.LastIndexByte(data, ')')
-	if i < 0 {
-		return nil, false
-	}
-	fields := strings.Fields(string(data[i+1:]))
-	if len(fields) < 20 {
-		return nil, false
-	}
-	return fields, true
-}
-
-// pidUnder reports whether pid is a descendant of ancestor, walking /proc's
+// pidUnder reports whether pid is a descendant of ancestor, walking the
 // parent chain.
 //
-// known is false where the answer cannot be had — no /proc (macOS), or the
+// known is false where the answer cannot be had — the OS does not say, or the
 // process is already gone. Callers must read that as "no opinion" and not as
-// "no": refusing on an unknown would blank the badge on every platform without
-// /proc, which is the opposite of what this check is for.
+// "no": refusing on an unknown would blank the badge on every platform that
+// cannot be asked, which is the opposite of what this check is for.
 //
 // It exists because a pane id is not a stable identity across tmux servers. Ids
 // restart at %0 when a server does, so a status file written by a previous
@@ -199,19 +158,13 @@ func pidUnder(pid, ancestor int) (under, known bool) {
 		return true, true
 	}
 	// Bounded: a pane's process tree is shallow, and an unbounded walk on a
-	// corrupt /proc would hang the 500ms refresh.
+	// corrupt process table would hang the 500ms refresh.
 	for i := 0; i < 32; i++ {
-		data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
-		if err != nil {
-			return false, false // no /proc, or the process went away mid-walk
+		st, ok := procStatus(pid)
+		if !ok {
+			return false, false // cannot be asked, or the process went away mid-walk
 		}
-		ppid := 0
-		for _, line := range strings.Split(string(data), "\n") {
-			if rest, ok := strings.CutPrefix(line, "PPid:"); ok {
-				ppid, _ = strconv.Atoi(strings.TrimSpace(rest))
-				break
-			}
-		}
+		ppid := st.ppid
 		if ppid <= 1 {
 			return false, true // reached init without meeting the ancestor
 		}
@@ -229,10 +182,9 @@ func pidUnder(pid, ancestor int) (under, known bool) {
 // Unknown reads as true. The one caller kills panes it takes for abandoned,
 // and "could not tell" must land on the side that keeps the user's work.
 func procHasChildren(pid int) bool {
-	p := strconv.Itoa(pid)
-	data, err := os.ReadFile("/proc/" + p + "/task/" + p + "/children")
-	if err != nil {
+	kids, ok := procChildren(pid)
+	if !ok {
 		return true
 	}
-	return strings.TrimSpace(string(data)) != ""
+	return len(kids) > 0
 }

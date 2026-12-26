@@ -58,7 +58,7 @@ type serverState struct {
 }
 
 func defaultServerStatePath() (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := ConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find config directory: %w", err)
 	}
@@ -150,9 +150,9 @@ func reviveServer() bool {
 
 	// 3. 기억한 그 프로세스가 아직 그 자리에 있어야 한다.
 	//
-	// ProcStart 가 비어 있으면 포기한다. /proc 이 없는 곳(macOS)에서는 PID 재사용을
-	// 가려낼 수단이 없고, 그러면 남의 프로세스에 신호를 보내게 된다. 기능이 한
-	// 플랫폼에서 서지 않는 것이 아무 프로세스나 깨우는 것보다 낫다.
+	// ProcStart 가 비어 있으면 포기한다. 시작 시각을 물을 수 없는 곳(procinfo_other.go)에서는
+	// PID 재사용을 가려낼 수단이 없고, 그러면 남의 프로세스에 신호를 보내게 된다. 기능이 한
+	// 플랫폼에서 서지 않는 것이 아무 프로세스나 깨우는 것보다 낫다. macOS 는 sysctl 로 적는다.
 	if st.ProcStart == "" || !isAlive(st.PID, st.ProcStart) || !procIsTmuxServer(st.PID) {
 		return false
 	}
@@ -188,14 +188,12 @@ func liveServerElsewhere() string {
 
 // isTmuxServer 는 pid 가 정말 tmux 서버인지 본다.
 //
-// ProcStart 대조 위에 하나 더 얹는 이유는 신호가 되돌릴 수 없기 때문이다.
-// /proc 이 없으면 false — 여기서 "모르겠다"는 "하지 말라"로 읽어야 한다.
+// ProcStart 대조 위에 하나 더 얹는 이유는 신호가 되돌릴 수 없기 때문이다. comm 은 리눅스에서 /proc/<pid>/comm 그대로,
+// macOS 에서는 부모가 launchd 인 «tmux» 를 procinfo_darwin.go 가 같은 이름으로 적은 것이다.
+// 물을 수 없으면 false — 여기서 "모르겠다"는 "하지 말라"로 읽어야 한다.
 func isTmuxServer(pid int) bool {
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
-	if err != nil {
-		return false
-	}
-	return strings.TrimSpace(string(data)) == tmuxServerComm
+	st, ok := procStatus(pid)
+	return ok && !st.zombie && st.comm == tmuxServerComm
 }
 
 func loadServerStateFrom(path string) (serverState, bool) {

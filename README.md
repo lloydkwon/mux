@@ -423,7 +423,7 @@ Pair with [skimd](https://github.com/lunemis/skimd) to review AI-generated markd
 ## Requirements
 
 - tmux (popup mode requires 3.2+)
-- Linux or macOS
+- Linux or macOS. Settings live in `~/.config/mux` on both (`$XDG_CONFIG_HOME/mux` when set); on macOS an older `~/Library/Application Support/mux` is moved there the first time the new binary runs. Raising an already-open editor window on left click is Linux-only for now.
 
 ## Contributing
 

@@ -9,7 +9,9 @@
 | `runner.go`, `process.go`, `git.go` | 아래 «러너»·«TTL 캐시» (루트 `CLAUDE.md` 에서 옮김) |
 | `aitools.go`, `claude_status.go`, `claude_activity.go`, `claude.go` | ai-state.md |
 | `claude_work.go`, `claude_work_title.go` | panel.md (세션 아래 줄), `transcript.go` 의 줄 모양은 agent-api.md |
-| `proc.go` | ai-state.md, revive.md |
+| `proc.go` | ai-state.md, revive.md, macos.md |
+| `procinfo.go`, `procinfo_linux.go`, `procinfo_darwin.go`, `procinfo_other.go` (프로세스 표를 묻는 OS 별 기본 함수 — `/proc` 은 여기서만 읽는다, 편집기 창을 찾는 `intellijprojects.go`·`vscodewindows.go` 의 훑기는 아직 Linux 만) | macos.md |
+| `configdir.go` (`ConfigDir` — 설정 폴더는 OS 와 상관없이 `~/.config/mux`, macOS 옛 자리 옮기기) | macos.md |
 | `claude_sessions.go` (`ExternalHolds` 는 «herdr 가 쥔 대화» 절) | claude-mode.md |
 | `claude_holders.go` (부모 사슬로 다른 tmux 서버·herdr 안의 대화를 가린다) | claude-mode.md «다른 tmux 서버·herdr 안의 대화는 부모 사슬로 가린다» |
 | `ao_attach.go` (AO 대화를 `ao attach` 로 보는 세션, 그 세션에 AO Claude 의 상태를 거는 `addAOViewerStatuses`) | claude-mode.md «AO 대화는 `ao attach` 로 본다», ai-state.md «AO 화면을 보는 세션», agent-api.md (그 세션은 대상이 아니다) |
@@ -92,6 +94,11 @@ Anything new that runs per-tick needs the same treatment.
   (`TestArchiveKeepsWhatTrimLogDropped`), 세션당 한 건만 복원. (panel-events.md)
 - **서버 되살리기**: 소켓이 있으면 신호하지 않는다, `/proc` 스캔으로 서버를 찾지 않는다,
   `procStart` 를 못 적었으면 물러선다. (revive.md)
+- **프로세스 표는 `procinfo_*.go` 의 기본 함수로만 묻는다** — 새 코드가 `/proc` 을 직접 읽으면 macOS 에서 조용히 꺼진다.
+  `procStat.start` 는 Claude Code 가 그 OS 에서 적는 `procStart` 꼴이다(macOS 는 UTC lstart, `sameProcStart`), macOS 의
+  서버 comm 은 «부모가 1 인 tmux» 를 `tmux: server` 로 맞춘 것이다. 설정 경로는 `os.UserConfigDir` 가 아니라 `ConfigDir`,
+  옛 자리 옮기기는 `cmd/mux` 진입점에서만(XDG 가 있으면 하지 않는다). 패널 만들기는 `lockPanelCreation` 아래서 다시
+  확인한다(훅 여럿이 패널을 둘 연다). (macos.md)
 - **`# mux resurrect { }` 의 `@resurrect-capture-pane-contents 'on'` 은 취향이 아니다** — 유령 패널 판정이
   복원된 pane 의 시작 명령과 그려진 머리글에 기대고, 둘 다 이 옵션이 있어야 생긴다. 플러그인이 디스크에
   없으면 영역을 쓰지 않는다. 복원 직후 훅은 활성 pane 을 **먼저** 고르고 죽은 패널을 나중에 닫으며,

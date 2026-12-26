@@ -20,12 +20,9 @@ import (
 // 대화를 전부 그 pane 의 대화로 본다. 같은 폴더에 opencode 가 또 있으면 고르지 않는다. 근거와 한계는
 // docs/design/park.md.
 
-// opencodeStartSlackMs 는 «TUI 가 뜬 뒤» 를 셀 때의 여유다. 프로세스 시작 시각은 부팅 시각(초 단위)에
-// 틱을 더해 얻으므로 1초까지 어긋난다. 늦게 잡으면 TUI 가 뜨자마자 만든 대화를 놓친다.
+// opencodeStartSlackMs 는 «TUI 가 뜬 뒤» 를 셀 때의 여유다. 리눅스의 프로세스 시작 시각은 부팅 시각(초 단위)에
+// 틱을 더해 얻으므로 1초까지 어긋난다(procStartUnixMs). 늦게 잡으면 TUI 가 뜨자마자 만든 대화를 놓친다.
 const opencodeStartSlackMs = 1000
-
-// userHZ 는 /proc/<pid>/stat 의 시각 단위다. 리눅스는 사용자 공간에 늘 100 으로 보인다(USER_HZ).
-const userHZ = 100
 
 // opencodeCallTimeout 은 opencode API 호출 하나의 한도다. 보통 60ms 안팎이지만 서비스가 멎으면 끝나지 않는다 —
 // 그러면 보관 Cmd 가 돌아오지 않아 TUI 의 p 가 전부 «still parking» 으로 막힌다. 서비스를 새로 띄우는 첫
@@ -128,35 +125,26 @@ func parseOpencodeArgs(args []string) (opencodeInvocation, bool) {
 // scanOpencodeProcs 는 살아 있는 opencode 클라이언트를 모은다. 테스트가 바꾼다.
 var scanOpencodeProcs = readOpencodeProcs
 
-// readOpencodeProcs 는 /proc 를 훑는다. /proc 가 없으면(macOS) 아무것도 없다 — opencode 는 보관할 수 없다.
+// readOpencodeProcs 는 프로세스 표를 훑는다(procinfo.go). 물을 수 없는 OS 에서는 아무것도 없다 — opencode 는 보관할 수 없다.
 func readOpencodeProcs() []opencodeProc {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil
-	}
-	bootMs, ok := bootTimeMs()
+	pids, ok := allPIDs()
 	if !ok {
 		return nil
 	}
 	var procs []opencodeProc
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
-		if p, ok := readOpencodeProc(pid, bootMs); ok {
+	for _, pid := range pids {
+		if p, ok := readOpencodeProc(pid); ok {
 			procs = append(procs, p)
 		}
 	}
 	return procs
 }
 
-func readOpencodeProc(pid int, bootMs int64) (opencodeProc, bool) {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
-	if err != nil || len(raw) == 0 {
+func readOpencodeProc(pid int) (opencodeProc, bool) {
+	argv, ok := procArgv(pid)
+	if !ok || len(argv) == 0 {
 		return opencodeProc{}, false
 	}
-	argv := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
 	if filepath.Base(argv[0]) != "opencode" {
 		return opencodeProc{}, false
 	}
@@ -165,20 +153,16 @@ func readOpencodeProc(pid int, bootMs int64) (opencodeProc, bool) {
 		return opencodeProc{}, false
 	}
 	dir := processCwd(pid)
-	ticks, ok := readProcStart(pid)
+	startMs, ok := procStartUnixMs(pid)
 	if !ok || dir == "" {
 		return opencodeProc{}, false // 그사이 끝났다
-	}
-	t, err := strconv.ParseInt(ticks, 10, 64)
-	if err != nil {
-		return opencodeProc{}, false
 	}
 	return opencodeProc{
 		PID:        pid,
 		Lineage:    procLineage(pid),
 		Exe:        opencodeExe(pid, argv[0]),
 		Dir:        dir,
-		StartMs:    bootMs + t*1000/userHZ,
+		StartMs:    startMs,
 		TUI:        inv.tui,
 		Session:    inv.session,
 		Continuing: inv.continuing,
@@ -186,47 +170,26 @@ func readOpencodeProc(pid int, bootMs int64) (opencodeProc, bool) {
 }
 
 // opencodeExe 는 그 프로세스의 실행 파일 경로다. 절대 경로로 띄웠으면 그 경로를 쓴다 — 심링크라도 그쪽이
-// 업그레이드를 견딘다. 아니면 /proc 의 exe 이고, 업그레이드로 지워진 파일이면 « (deleted)» 를 뗀다.
+// 업그레이드를 견딘다. 아니면 OS 가 아는 실행 파일이다(procExe — 리눅스는 /proc 의 exe 에서 « (deleted)» 를 뗀 것).
 func opencodeExe(pid int, argv0 string) string {
 	if filepath.IsAbs(argv0) {
 		return argv0
 	}
-	if exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe"); err == nil {
-		return strings.TrimSuffix(exe, " (deleted)")
+	if exe, ok := procExe(pid); ok {
+		return exe
 	}
 	return argv0
-}
-
-// bootTimeMs 는 부팅 시각(Unix ms)이다 — /proc/stat 의 btime.
-func bootTimeMs() (int64, bool) {
-	data, err := os.ReadFile("/proc/stat")
-	if err != nil {
-		return 0, false
-	}
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		if rest, ok := bytes.CutPrefix(line, []byte("btime ")); ok {
-			s, err := strconv.ParseInt(strings.TrimSpace(string(rest)), 10, 64)
-			return s * 1000, err == nil
-		}
-	}
-	return 0, false
 }
 
 // procLineage 는 pid 와 그 조상들이다. pidUnder 와 같은 한도로 걷는다.
 func procLineage(pid int) []int {
 	lineage := []int{pid}
 	for i := 0; i < 32 && pid > 1; i++ {
-		data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
-		if err != nil {
+		st, ok := procStatus(pid)
+		if !ok {
 			break
 		}
-		ppid := 0
-		for _, line := range strings.Split(string(data), "\n") {
-			if rest, ok := strings.CutPrefix(line, "PPid:"); ok {
-				ppid, _ = strconv.Atoi(strings.TrimSpace(rest))
-				break
-			}
-		}
+		ppid := st.ppid
 		if ppid <= 0 {
 			break
 		}

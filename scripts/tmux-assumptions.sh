@@ -32,6 +32,32 @@ CHECKED=0
 
 t() { "$TMUX_BIN" -L "$SOCKET" -f /dev/null "$@"; }
 
+# pty_run CMD LOG — CMD 를 가짜 터미널 안에서 sh 로 돌리고 화면을 LOG 에 바로바로 적는다. script(1) 의 문법이 다르다:
+# util-linux 는 «-qfc CMD LOG», BSD(macOS)는 «-qF LOG 명령…». macOS 의 script 는 stdin 이 FIFO 면 바로 끝나서
+# (2026-12-26 실측, 파이프는 받는다) 그때는 cat 이 FIFO 를 파이프로 잇는다. 모두 exec 이라 «pty_run … &» 의 $! 가
+# script 자신이다 — 절 끝의 kill 이 클라이언트를 끝낸다.
+pty_run() {
+	if [ "$(uname -s)" = Darwin ]; then
+		if [ -p /dev/stdin ]; then
+			exec script -qF "$2" /bin/sh -c "$1" < <(cat)
+		fi
+		exec script -qF "$2" /bin/sh -c "$1"
+	fi
+	exec script -qfc "$1" "$2"
+}
+
+# now_ns 는 지금 시각(나노초)이다. BSD date 는 %N 을 모른다.
+now_ns() {
+	if [ "$(uname -s)" = Darwin ]; then
+		perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1e9'
+	else
+		date +%s%N
+	fi
+}
+
+# real_path 는 심링크를 푼 폴더다 — tmux·셸은 그 길을 적는다(macOS 의 /var·/tmp 는 /private 아래로 가는 심링크).
+real_path() { (cd "$1" && pwd -P); }
+
 # GitHub Actions 에는 TERM 이 없다. 그러면 script(1) 로 붙이는 tmux 클라이언트가 «맞지 않는 터미널»
 # 이라며 붙지 못해 11·13절이 실패했고, 14절은 읽는 쪽 없는 FIFO 에 쓰다가 6시간 뒤 강제로 끝났다
 # (2026-11-02, ubuntu-26.04 러너의 tmux 3.6). e2e 의 attach 처럼 정해 준다.
@@ -156,7 +182,7 @@ echo
 echo "pane 조회 포맷 (tmux/panel.go)"
 WD=$(t display-message -p -t "$PANE" '#{window_id} #{pane_current_path}')
 ok "'<window_id> <path>' 이고 @ 로 시작" "yes" \
-	"$(case "$WD" in @*' '/*) echo yes ;; *) echo no ;; esac)"
+	"$(case "$WD" in (@*' '/*) echo yes ;; (*) echo no ;; esac)"
 WS=$(t display-message -p -t "$PANE" '#{window_width} #{window_panes}')
 ok "'<width> <panes>' 가 숫자 둘" "200 1" "$WS"
 
@@ -223,12 +249,20 @@ ok "붙은 클라이언트가 없으면 빈 출력" "" "$(t list-clients -t a -F
 # 실제로 그렇게 동작해야 성립한다.
 echo
 echo "서버 특정과 소켓 되살리기"
-SOCK="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCKET"
+# 폴더는 심링크를 푼 길이다 — tmux 가 그렇게 적는다(macOS 의 /tmp 는 /private/tmp 로 가는 심링크).
+SOCK="$(cd "${TMUX_TMPDIR:-/tmp}" && pwd -P)/tmux-$(id -u)/$SOCKET"
 SPID=$(t display-message -p '#{pid}')
 ok "#{pid} 가 살아 있는 프로세스" "yes" \
 	"$(kill -0 "$SPID" 2>/dev/null && echo yes || echo no)"
-ok "#{pid} 가 tmux 서버다 (comm 으로 확인)" "tmux: server" \
-	"$(cat /proc/"$SPID"/comm 2>/dev/null)"
+if [ "$(uname -s)" = Darwin ]; then
+	# macOS 의 tmux 는 서버도 클라이언트도 comm 이 «tmux» 다 — tmux/procinfo_darwin.go 는 부모가 launchd(1)인 «tmux» 를
+	# 서버로 읽는다(2026-12-26, 3.8a 실측). 서버가 데몬이 되며 launchd 의 자식이 된다는 것이 그 가정이다.
+	ok "#{pid} 가 tmux 서버다 (comm «tmux», 부모 launchd)" "tmux 1" \
+		"$(ps -o ucomm= -o ppid= -p "$SPID" 2>/dev/null | awk '{print $1, $2}')"
+else
+	ok "#{pid} 가 tmux 서버다 (comm 으로 확인)" "tmux: server" \
+		"$(cat /proc/"$SPID"/comm 2>/dev/null)"
+fi
 ok "#{socket_path} 가 실제 소켓 경로" "$SOCK" "$(t display-message -p '#{socket_path}')"
 
 # 소켓을 지우면 서버는 살아 있어도 아무도 닿지 못한다 — 사고의 핵심.
@@ -259,7 +293,7 @@ echo "클라이언트 목록 (tmux/client.go)"
 # 클라이언트가 있어야 답이 나오는 절이라 pty 를 하나 붙인다. script(1) 이 없으면
 # 이 절만 건너뛴다 — 나머지 검사를 통째로 못 돌리게 만들 이유가 없다.
 if command -v script >/dev/null 2>&1; then
-	script -qfc "$TMUX_BIN -L $SOCKET -f /dev/null attach-session -t a" /dev/null \
+	pty_run "$TMUX_BIN -L $SOCKET -f /dev/null attach-session -t a" /dev/null \
 		>/dev/null 2>&1 &
 	SCRIPT_PID=$!
 	for _ in $(seq 1 30); do
@@ -340,7 +374,7 @@ if command -v script >/dev/null 2>&1; then
 	MOUSE_PANE=$(t display-message -p -t m '#{pane_id}')
 	SHELL_PANE=$(t list-panes -t m -F '#{pane_id}' | grep -vx "$MOUSE_PANE")
 	MLOG=$(mktemp)
-	script -qfc "$TMUX_BIN -L $SOCKET -f /dev/null attach-session -t m" "$MLOG" \
+	pty_run "$TMUX_BIN -L $SOCKET -f /dev/null attach-session -t m" "$MLOG" \
 		>/dev/null 2>&1 &
 	MPID=$!
 	for _ in $(seq 1 30); do
@@ -385,7 +419,7 @@ echo
 echo "쓰는 터미널 따라가기 (tmux/viewport.go, tmux/setuppanel.go)"
 
 if command -v script >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
-	AT=$(mktemp -d)
+	AT=$(real_path "$(mktemp -d)")
 	mkfifo "$AT/in1" "$AT/in2"
 	sleep 60 >"$AT/in1" &
 	HOLD1=$!
@@ -395,11 +429,11 @@ if command -v script >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
 	t set-hook -g client-active "run-shell 'echo active #{client_tty} >> $AT/log'"
 	t set-hook -g client-detached "run-shell 'echo detached #{pane_id} >> $AT/log'"
 
-	SHELL=/bin/sh script -qfc "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t a" \
+	SHELL=/bin/sh pty_run "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t a" \
 		/dev/null <"$AT/in1" >/dev/null 2>&1 &
 	BIG=$!
 	sleep 0.5
-	SHELL=/bin/sh script -qfc "stty rows 25 cols 120; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t a" \
+	SHELL=/bin/sh pty_run "stty rows 25 cols 120; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t a" \
 		/dev/null <"$AT/in2" >/dev/null 2>&1 &
 	SMALL=$!
 	for _ in $(seq 1 30); do
@@ -409,7 +443,7 @@ if command -v script >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
 	# 붙지 못한 클라이언트가 있으면 아래의 FIFO 쓰기는 읽는 쪽이 없어 영원히 기다린다 — 실패로
 	# 적고 이 절을 건너뛴다. 쓰기에도 상한을 둔다(fifo_put).
 	fifo_put() { timeout 5 sh -c 'printf %s "$1" >"$2"' _ "$1" "$2" || echo "  (FIFO $2 에 쓰지 못했다 — 읽는 클라이언트가 없다)"; }
-	CLIENTS=$(t list-clients -F x 2>/dev/null | wc -l)
+	CLIENTS=$(t list-clients -F x 2>/dev/null | wc -l | tr -d " ")
 	ok "클라이언트 둘이 script(1) 로 붙는다" "2" "$CLIENTS"
 fi
 if [ "${CLIENTS:-0}" -ge 2 ]; then
@@ -517,7 +551,7 @@ t kill-session -t act
 # 있을 수 있다. = 없는 kill-session 은 그 이름이 이미 없을 때 접두사로 «name-2» 를 죽인다(2026-11-03 3.8 실측).
 echo
 echo "보관함의 정확한 지목 (docs/design/park.md)"
-PKDIR=$(mktemp -d)
+PKDIR=$(real_path "$(mktemp -d)")
 t new-session -d -s pk -x 80 -y 10
 t new-session -d -s pk-2 -x 80 -y 10
 PKPANE=$(t new-window -d -P -F '#{pane_id}' -t "=pk:" -c "$PKDIR" sleep 300 1)
@@ -551,7 +585,7 @@ rmdir "$PKDIR"
 
 # -c 는 포맷으로 펼쳐진다. #{…} 는 바뀌고 #(…) 는 셸 명령으로 돈다(2026-11-03 실측, 여기서는 #{…} 만 쓴다).
 # tmux/session.go 의 tmuxDirArg 가 # 를 ## 로 넘기는 이유이고, ## 는 글자 그대로의 # 로 돌아와야 한다.
-HASHDIR=$(mktemp -d)/'a#{session_name}b'
+HASHDIR=$(real_path "$(mktemp -d)")/'a#{session_name}b'
 mkdir -p "$HASHDIR"
 t new-session -d -s hash -x 80 -y 10 -c "${HASHDIR//#/##}"
 ok "-c 의 ## 는 글자 그대로의 # 다" "$HASHDIR" "$(settled_cwd "=hash:")"
@@ -571,13 +605,13 @@ rm -rf "$(dirname "$HASHDIR")"
 echo
 echo "창 밖 칸과 마우스 움직임 (tmux/setuppanel.go, tmux/viewport.go)"
 if command -v script >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
-	FD=$(mktemp -d)
+	FD=$(real_path "$(mktemp -d)")
 	mkfifo "$FD/in"
 	sleep 60 >"$FD/in" &
 	FHOLD=$!
 	t set -g mouse on
 	t new-session -d -s fill -x 100 -y 30 "printf '\033[?1003h\033[?1006h'; sleep 300"
-	SHELL=/bin/sh script -qfc "stty rows 30 cols 100; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t fill" \
+	SHELL=/bin/sh pty_run "stty rows 30 cols 100; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t fill" \
 		"$FD/out" <"$FD/in" >/dev/null 2>&1 &
 	FPID=$!
 	for _ in $(seq 1 30); do
@@ -649,7 +683,7 @@ t kill-session -t "=scr-2"
 # 있으면 되고, 사용자 tmux 서버의 PATH(~/.local/bin 이 없다)에는 없어도 된다(2026-11-18, 3.8 실측).
 echo
 echo "보관함 복원의 명령은 부른 쪽의 PATH 로 찾는다 (docs/design/serve.md «보관함 되살리기»)"
-PD=$(mktemp -d)
+PD=$(real_path "$(mktemp -d)")
 printf '#!/bin/sh\necho "$1" > "%s/out-$1"\n' "$PD" >"$PD/muxpathprobe"
 chmod +x "$PD/muxpathprobe"
 t new-session -d -s pathbase "sleep 300"
@@ -668,7 +702,7 @@ rm -rf "$PD"
 # 셸의 일이라 기본 셸이 될 수 있는 것마다 잰다. 폴더와 PATH 는 부른 쪽의 것이다(20절의 낱말 명령과 달리 셸을 거친다).
 echo
 echo "작업 세션의 모양 (docs/design/task.md)"
-TD=$(mktemp -d)
+TD=$(real_path "$(mktemp -d)")
 mkdir "$TD/bin" "$TD/work"
 printf '#!/bin/sh\nexec sleep 300\n' >"$TD/bin/muxtaskprobe"
 chmod +x "$TD/bin/muxtaskprobe"
@@ -681,7 +715,7 @@ for SH in /bin/sh /bin/bash /bin/zsh /usr/bin/zsh; do
 	PP=$(t display-message -p -t "=t-probe:" '#{pane_pid}')
 	# 셸이 fork 하고 exec 할 때까지 최대 2초 기다린다(settled_cwd 와 같은 이유). 판정은 바꾸지 않는다.
 	for _ in $(seq 20); do
-		ARGS=$(ps -o args= --ppid "$PP" 2>/dev/null | head -1)
+		ARGS=$(ps -o args= -p "$(pgrep -P "$PP" | head -1)" 2>/dev/null | head -1)
 		[ "$ARGS" = "sleep 300" ] && break
 		sleep 0.1
 	done
@@ -715,16 +749,22 @@ ok "폴더가 없어도 session_path 는 준 그대로다(되살아난 작업을
 	"$(t -u display-message -p -t "=t-nodir:" '#{session_path}')"
 ok "start_time 은 서버가 뜬 시각(초)이다" "yes" "$(N=$(t display-message -p '#{start_time}'); D=$(($(date +%s) - N)); [ "$D" -ge 0 ] && [ "$D" -lt 3600 ] && echo yes || echo "$N")"
 # 저장(saveSessionsNow)은 run-shell 이 끝을 기다려 종료 코드를 돌려준다고 믿고, 인자의 # 를 ## 로 막는다.
-RS0=$(date +%s%N)
+RS0=$(now_ns)
 t run-shell "sleep 1; exit 3" >/dev/null 2>&1
 RSC=$?
-ok "클라이언트 없이 부른 run-shell 은 끝을 기다려 종료 코드를 준다" "3 yes" "$RSC $([ $(($(date +%s%N) - RS0)) -ge 900000000 ] && echo yes || echo no)"
+ok "클라이언트 없이 부른 run-shell 은 끝을 기다려 종료 코드를 준다" "3 yes" "$RSC $([ $(($(now_ns) - RS0)) -ge 900000000 ] && echo yes || echo no)"
 t run-shell "printf 'a##b' > '$TD/hash'"
 ok "run-shell 의 ## 는 # 다" "a#b" "$(cat "$TD/hash")"
 # 서버가 없다는 오류의 문구(noTmuxServer). 다른 오류를 «없음» 으로 읽으면 안 된다.
 NOSRV="${TMUX_TMPDIR:-/tmp}/mux-assume-none-$$"
 okc "소켓이 없을 때의 오류 문구" "(No such file or directory)" "$(LANG=ko_KR.UTF-8 "$TMUX_BIN" -S "$NOSRV" list-sessions 2>&1)"
-: >"$NOSRV"
+# 죽은 서버가 남기는 것은 소켓 파일이다. 리눅스는 빈 일반 파일에도 같은 문구를 주지만(ECONNREFUSED), macOS 는
+# 일반 파일이면 ENOTSOCK 이라 진짜 소켓을 묶었다 놓아 남긴다.
+if [ "$(uname -s)" = Darwin ]; then
+	perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => $ARGV[0]) or die' "$NOSRV"
+else
+	: >"$NOSRV"
+fi
 okc "서버가 죽고 파일만 남았을 때의 오류 문구" "no server running on" "$("$TMUX_BIN" -S "$NOSRV" list-sessions 2>&1)"
 rm -f "$NOSRV"
 
@@ -765,7 +805,7 @@ ok "창의 window-size 가 latest 다" "latest" "$(t show-options -wqv -t "=ao-x
 SP=$(t split-window -d -P -F '#{pane_id}' -t "=ao-x-1:" "sleep 300")
 ok "같은 창에 나중에 연 pane 은 표식을 물려받지 않는다" "" "$(t display-message -p -t "$SP" '#{@mux_ao_attach}')"
 AOW=$(t display-message -p -t "=ao-x-1:" '#{window_id}')
-ok "창의 pane 마다 표식을 읽는다(없는 pane 은 빈 줄)" "x-1|" "$(t list-panes -t "$AOW" -F '#{@mux_ao_attach}' | paste -sd '|')"
+ok "창의 pane 마다 표식을 읽는다(없는 pane 은 빈 줄)" "x-1|" "$(t list-panes -t "$AOW" -F '#{@mux_ao_attach}' | paste -sd '|' -)"
 t kill-pane -t "$SP"
 t send-keys -t "=ao-x-1:" Enter
 for _ in $(seq 20); do
@@ -779,7 +819,7 @@ t kill-session -t "=aobase" 2>/dev/null
 # 머문다 — 그러면 ao attach 가 AO 의 PTY 를 80x24 로 붙잡는다. OpenAOAttach 가 창에 latest 를 다는 이유다
 # (2026-11-29, 3.8 실측). 클라이언트는 14절처럼 script(1) 로 붙인다. 높이 39 는 상태 줄 한 줄을 뺀 값이다.
 if command -v script >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
-	WSD=$(mktemp -d)
+	WSD=$(real_path "$(mktemp -d)")
 	mkfifo "$WSD/in1" "$WSD/in2"
 	sleep 30 >"$WSD/in1" &
 	WSH1=$!
@@ -789,17 +829,17 @@ if command -v script >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
 	t set -g window-size manual
 	t new-session -d -s ws-latest -x 80 -y 24 "sleep 300" ';' set-option -w -t "=ws-latest:" window-size latest
 	t new-session -d -s ws-plain -x 80 -y 24 "sleep 300"
-	SHELL=/bin/sh script -qfc "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t =ws-latest" \
+	SHELL=/bin/sh pty_run "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t =ws-latest" \
 		/dev/null <"$WSD/in1" >/dev/null 2>&1 &
 	WSC1=$!
-	SHELL=/bin/sh script -qfc "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t =ws-plain" \
+	SHELL=/bin/sh pty_run "stty rows 40 cols 200; exec $TMUX_BIN -L $SOCKET -f /dev/null attach-session -t =ws-plain" \
 		/dev/null <"$WSD/in2" >/dev/null 2>&1 &
 	WSC2=$!
 	for _ in $(seq 1 30); do
 		[ "$(t list-clients -F x 2>/dev/null | wc -l)" -ge 2 ] && break
 		sleep 0.1
 	done
-	ok "클라이언트 둘이 script(1) 로 붙는다(창 크기 확인용)" "2" "$(t list-clients -F x 2>/dev/null | wc -l)"
+	ok "클라이언트 둘이 script(1) 로 붙는다(창 크기 확인용)" "2" "$(t list-clients -F x 2>/dev/null | wc -l | tr -d " ")"
 	WSGOT=""
 	for _ in $(seq 20); do
 		WSGOT=$(t display-message -p -t "=ws-latest:" '#{window_width}x#{window_height}')
@@ -823,17 +863,26 @@ fi
 # 에서 읽는다(2026-11-29, 3.8 실측).
 echo
 echo "대화를 쥔 tmux 서버 (docs/design/claude-mode.md)"
-t new-session -d -s holder "sleep 300"
+# macOS 는 Apple 서명 바이너리(sleep)의 환경을 가리므로 pane 의 프로세스를 직접 깐 tmux(끝나지 않는 wait-for)로 둔다.
+if [ "$(uname -s)" = Darwin ]; then
+	t new-session -d -s holder "exec '$TMUX_BIN' -S '$(t display-message -p '#{socket_path}')' wait-for mux-assume-never-$$"
+else
+	t new-session -d -s holder "sleep 300"
+fi
 HSRV=$(t display-message -p '#{pid}')
 HPANE=$(t display-message -p -t "=holder:" '#{pane_pid}')
-HPP=$(sed -E 's/^.*\) [A-Za-z] ([0-9]+) .*/\1/' "/proc/$HPANE/stat" 2>/dev/null)
+HPP=$(ps -o ppid= -p "$HPANE" 2>/dev/null | tr -d ' ')
 ok "pane 프로세스의 부모가 서버다" "$HSRV" "$HPP"
 HSOCK=$(t display-message -p '#{socket_path}')
 # 방금 fork 한 자식은 exec 전까지 서버의 환경을 보인다(17절의 폴더와 같은 경쟁) — 2초까지 다시 읽고, 그래도 아니면
 # 마지막 값으로 실패한다.
 HENV=""
 for _ in $(seq 20); do
-	HENV=$(tr '\0' '\n' <"/proc/$HPANE/environ" 2>/dev/null | grep '^TMUX=')
+	if [ "$(uname -s)" = Darwin ]; then
+		HENV=$(ps eww -o command= -p "$HPANE" 2>/dev/null | tr ' ' '\n' | grep '^TMUX=')
+	else
+		HENV=$(tr '\0' '\n' <"/proc/$HPANE/environ" 2>/dev/null | grep '^TMUX=')
+	fi
 	case "$HENV" in "TMUX=$HSOCK,$HSRV,"*) break ;; esac
 	sleep 0.1
 done

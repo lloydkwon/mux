@@ -111,7 +111,8 @@ func TestNewWorktreeSession(t *testing.T) {
 	tm(t, "send-keys", "-t", tui2, "-l", "main")
 	tm(t, "send-keys", "-t", tui2, "Enter")
 	eventually(t, "원본 작업 트리의 브랜치는 입력 화면에서 거절한다", 10*time.Second, func() bool {
-		return strings.Contains(screen(t, tui2), "원본 작업 트리")
+		// «main: 원본 작업 트리(<경로>)…» 는 경로가 길면(macOS 의 임시 폴더) «트리» 앞에서 줄이 바뀐다.
+		return strings.Contains(screen(t, tui2), "main: 원본 작업")
 	})
 	tm(t, "send-keys", "-t", tui2, "C-u")
 	tm(t, "send-keys", "-t", tui2, "-l", "feat/x")

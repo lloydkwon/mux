@@ -3,8 +3,10 @@ package tmux
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -104,6 +106,19 @@ func TogglePanel(target string, auto bool) error {
 			_ = runner.Run("tmux", "select-pane", "-t", ghost, "-T", "")
 		} else {
 			_ = runner.Run("tmux", "kill-pane", "-t", ghost)
+		}
+	}
+
+	if pane == "" && auto {
+		// The hooks fire in bursts — attaching a client runs client-attached, client-resized and after-resize-window
+		// together, each as its own `mux panel --auto` — and every one of them that lists the panes before the first
+		// split lands opens a panel of its own. Measured on macOS (2026-12-26, e2e TestVSCodeOnlyFitsExactly): two
+		// panels in one window within 100ms of the attach. Only the creation path takes the lock, and the check is
+		// repeated under it, so the common case — a window that already has its panel — stays two list-panes.
+		unlock := lockPanelCreation()
+		defer unlock()
+		if pane, err = findPanelPane(window); err != nil {
+			return err
 		}
 	}
 
@@ -703,6 +718,31 @@ func parsePanelCtx(line string) (panelCtx, bool) {
 	c.height, _ = strconv.Atoi(h)
 	c.dir = dir
 	return c, true
+}
+
+// panelLockPath is the lock file lockPanelCreation holds: one per user, in the temp folder — the lock lives only as
+// long as the descriptor, so nothing in it has to survive a reboot.
+func panelLockPath() string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("mux-panel-%d.lock", os.Getuid()))
+}
+
+// lockPanelCreation serialises the "no panel yet — open one" step across processes and returns the unlock. It is an
+// flock, so a hook that dies holding it releases it with its descriptor — a tmux `wait-for -L` would stay locked and
+// hang every hook after it. A lock that cannot be had at all is not a reason to stop: the caller goes on unlocked,
+// which is what it did before the lock existed.
+func lockPanelCreation() func() {
+	f, err := os.OpenFile(panelLockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return func() {}
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return func() {}
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}
 }
 
 // findPanelPane returns the id of the panel pane in window, or "" when the

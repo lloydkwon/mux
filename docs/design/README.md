@@ -26,6 +26,7 @@ load-bearing 인지. 2026-10-14 까지는 전부 루트 `CLAUDE.md` 한 파일(1
 | [resurrect.md](resurrect.md) | 세션 저장·복원 영역 `# mux resurrect { }` — 왜 pane 내용 저장이 필수인가, 복원 직후 훅(활성 pane·죽은 패널), mux 시작 시 복원, 플러그인 고정, 이미 쓰는 사용자 |
 | [serve.md](serve.md) | `mux serve` — 폰 브라우저 화면: 세션 카드, 첫 화면 음성 입력줄, 서버 Whisper 받아쓰기(--whisper, 용어 파일), 보관함 되살리기, 세션 페이지(보낸 말·회신·화면), 신원 헤더·Host·Origin 보안, tailscale serve 8443, 폰 이름 Muxtap 과 패스키 로그인(Face ID·보안 키, `mux serve enroll`) |
 | [agent-api.md](agent-api.md) | `mux agent ls/prompt/wait/read` — 대상 지목, 입력창으로 하는 제출 확인, 토큰, 턴 끝 판정, 회신 추출, 종료 코드, herdr 대응표 |
+| [macos.md](macos.md) | macOS — `/proc` 없이 sysctl 로 묻는 프로세스 정보(OS 별 파일 하나), Claude 의 macOS `procStart` 꼴, «부모가 launchd 인 tmux», 가려진 환경, 설정 폴더 `~/.config/mux` 와 옛 자리 옮기기, 패널 만들기 잠금, 시험 장치 |
 | [tmux-config.md](tmux-config.md) | `setup-keybind`/`setup-panel` 영역, 자가 복구, 폭·VS Code 게이트, 훅, 첫 실행 제안 |
 
 새 주제는 새 문서로 만들고, 이 표와 해당 디렉터리의 `CLAUDE.md` 에 한 줄씩 더한다.

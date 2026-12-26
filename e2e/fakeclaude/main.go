@@ -30,6 +30,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -450,8 +451,18 @@ func (f *fake) log(line string) {
 
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
-// procStart 는 /proc/self/stat 의 22번째 필드다 — mux 의 isAlive 가 대조한다.
+// procStart 는 진짜 Claude 가 상태 파일에 적는 꼴이다 — mux 의 isAlive 가 대조한다. 리눅스는 /proc/self/stat 의
+// 22번째 필드, macOS 는 `TZ=UTC ps -o lstart=` (tmux/procinfo.go 의 procStat.start).
 func procStart() string {
+	if runtime.GOOS == "darwin" {
+		cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(os.Getpid()))
+		cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
+		out, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
 	data, err := os.ReadFile("/proc/self/stat")
 	if err != nil {
 		return ""

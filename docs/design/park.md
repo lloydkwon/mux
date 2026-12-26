@@ -170,7 +170,7 @@ Claude 와 달리 **이미 열린 사본을 찾지 않는다.** opencode 의 TUI
 - API 의 응답 모양이 바뀌면 opencode 대화를 찾지 못하거나(«되살릴 것 없음») 오류로 멈춘다 — 틀린 대화를 고르는
   쪽이 아니라 닫지 않는 쪽으로 실패하게 짰다. 버전을 올리면 이 절의 실측(`api session.list`·`session.get` 의 모양,
   404 의 종료 코드, chdir)을 다시 잰다. 2.0.29 → 2.2.7 에서 바뀐 것은 없었다(`update` 하위 명령 별칭만 빠졌다).
-- `/proc` 이 없는 곳(macOS)에서는 opencode 를 찾지 못해 보관할 수 없다.
+- 프로세스 표는 Linux 는 `/proc`, macOS 는 sysctl 로 읽는다([macos.md](macos.md)). 둘 다 아닌 OS 에서는 opencode 를 찾지 못해 보관할 수 없다.
 
 ## 복원
 

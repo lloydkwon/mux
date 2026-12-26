@@ -1,9 +1,7 @@
 package tmux
 
 import (
-	"bytes"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -35,62 +33,33 @@ type procLink struct {
 	comm string
 }
 
-// procAncestors 는 pid 의 조상을 가까운 쪽부터 돌려준다(자기 자신은 빼고). nil 은 «모른다» 다 — /proc 이 없거나
-// (Linux 가 아님) 프로세스가 이미 없다. 시험은 이것을 바꾼다: 진짜 /proc 을 읽으면 픽스처의 낮은 pid 가 이 기계에
+// procAncestors 는 pid 의 조상을 가까운 쪽부터 돌려준다(자기 자신은 빼고). nil 은 «모른다» 다 — OS 가 알려 주지
+// 않거나(procinfo.go) 프로세스가 이미 없다. 시험은 이것을 바꾼다: 진짜 /proc 을 읽으면 픽스처의 낮은 pid 가 이 기계에
 // 실제로 있고, 시험이 사용자의 tmux 안에서 돌면 모든 사슬에 «다른» tmux 서버가 낀다.
 var procAncestors = readProcAncestors
 
 // tmuxEnvOf 는 pid 의 TMUX 환경 변수(«소켓,서버 pid,세션»)를 읽는다. 다른 서버의 이름을 보이는 데만 쓴다.
 var tmuxEnvOf = func(pid int) string { return procEnvValue(pid, "TMUX") }
 
-// readProcAncestors 는 /proc/<pid>/stat 의 ppid 를 따라 올라가며 조상마다 comm 을 읽는다. comm 은 같은 stat 줄의
-// 둘째 칸에서 읽는다 — /proc/<pid>/comm 과 같은 값(커널의 task comm, 15바이트까지)이라 고리마다 파일 하나로 끝난다.
-// 첫 읽기부터 실패하면 nil(모른다), 중간에 실패하면(조상이 그 사이 끝남) 읽은 데까지다. pid 1 은 읽지 않는다.
+// readProcAncestors 는 부모 사슬(procStatus 의 ppid)을 따라 올라가며 조상마다 comm 을 읽는다 — 리눅스는 /proc/<pid>/stat
+// 한 줄(comm 은 /proc/<pid>/comm 과 같은 커널의 task comm, 15바이트까지), macOS 는 kern.proc.pid 하나로 고리마다 한 번에
+// 끝난다. 첫 읽기부터 실패하면 nil(모른다), 중간에 실패하면(조상이 그 사이 끝남) 읽은 데까지다. pid 1 은 읽지 않는다.
 func readProcAncestors(pid int) []procLink {
-	if pid <= 0 {
-		return nil
-	}
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return nil
-	}
-	_, ppid, ok := parseStatLink(data)
+	st, ok := procStatus(pid)
 	if !ok {
 		return nil
 	}
+	ppid := st.ppid
 	chain := []procLink{}
 	for i := 0; i < maxAncestry && ppid > 1; i++ {
-		data, err := os.ReadFile("/proc/" + strconv.Itoa(ppid) + "/stat")
-		if err != nil {
-			break
-		}
-		comm, next, ok := parseStatLink(data)
+		up, ok := procStatus(ppid)
 		if !ok {
 			break
 		}
-		chain = append(chain, procLink{pid: ppid, comm: comm})
-		ppid = next
+		chain = append(chain, procLink{pid: ppid, comm: up.comm})
+		ppid = up.ppid
 	}
 	return chain
-}
-
-// parseStatLink 는 /proc/<pid>/stat 한 줄에서 comm(둘째 칸)과 ppid(넷째 칸)를 읽는다. comm 은 괄호에 싸여 있고
-// 공백·괄호를 품을 수 있으므로(«tmux: server») 첫 «(» 와 마지막 «)» 사이가 comm 이다(readProcStat 과 같은 규칙).
-func parseStatLink(data []byte) (comm string, ppid int, ok bool) {
-	open := bytes.IndexByte(data, '(')
-	end := bytes.LastIndexByte(data, ')')
-	if open < 0 || end < open {
-		return "", 0, false
-	}
-	fields := strings.Fields(string(data[end+1:]))
-	if len(fields) < 2 {
-		return "", 0, false
-	}
-	ppid, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return "", 0, false
-	}
-	return string(data[open+1 : end]), ppid, true
 }
 
 // chainHolder 는 부모 사슬에서 가장 가까운 «쥔 쪽» 을 이름으로 돌려준다. 빈 값이면 아무도 쥐지 않았다.

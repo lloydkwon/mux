@@ -67,7 +67,7 @@ func (p preferences) nextSort() preferences {
 }
 
 func preferencesPath() (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := tmux.ConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("find config directory: %w", err)
 	}

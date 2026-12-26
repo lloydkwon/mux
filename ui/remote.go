@@ -10,6 +10,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lloydkwon/mux/tmux"
 )
 
 // RemoteAttachMsg는 외부(mux switch)에서 TUI에게 "이 세션으로 attach하고
@@ -25,7 +27,7 @@ type RemoteAttachMsg struct{ Name string }
 //
 // 옛 주석은 "환경 변수에 의존하지 않는 고정 경로"를 이유로 os.TempDir()을 들었는데,
 // 그 전제가 틀렸다 — os.TempDir()이 읽는 $TMPDIR이야말로 환경 변수다.
-// os.UserConfigDir()(XDG_CONFIG_HOME, 없으면 $HOME)이 오히려 더 결정적이고,
+// tmux.ConfigDir()(XDG_CONFIG_HOME, 없으면 ~/.config)이 오히려 더 결정적이고,
 // preferences.json·panel.json과 경로 해석이 일치한다. 그것마저 실패하는
 // 컨텍스트에서만 옛 경로로 물러나므로, 리스너와 다이얼러는 어느 쪽이든 같은 답을
 // 계산한다 — 두 역할이 한 바이너리 안에 있으니 갈릴 수가 없다.
@@ -37,7 +39,7 @@ type RemoteAttachMsg struct{ Name string }
 var remoteSocketPath = defaultRemoteSocketPath
 
 func defaultRemoteSocketPath() string {
-	dir, err := os.UserConfigDir()
+	dir, err := tmux.ConfigDir()
 	if err != nil {
 		return fmt.Sprintf("%s/mux-tui-%d.sock", os.TempDir(), os.Getuid())
 	}

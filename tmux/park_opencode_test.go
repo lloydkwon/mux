@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -573,11 +572,11 @@ func TestLoadParkedRecognisesAnOpencodeConversationWithoutItsTool(t *testing.T) 
 	})
 }
 
-// 아래는 단위 테스트가 목으로 바꾸는 /proc 읽기의 실물 확인이다. /proc 이 없으면(macOS) 건너뛴다.
+// 아래는 단위 테스트가 목으로 바꾸는 프로세스 표 읽기(procinfo.go)의 실물 확인이다. 물을 수 없는 OS 에서는 건너뛴다.
 
 func TestProcLineageReachesTheParent(t *testing.T) {
-	if _, err := os.Stat("/proc/self/status"); err != nil {
-		t.Skip("no /proc")
+	if _, ok := procStatus(os.Getpid()); !ok {
+		t.Skip("이 OS 에서는 프로세스 표를 읽지 않는다")
 	}
 	lineage := procLineage(os.Getpid())
 	if len(lineage) < 2 || lineage[0] != os.Getpid() || lineage[1] != os.Getppid() {
@@ -585,23 +584,14 @@ func TestProcLineageReachesTheParent(t *testing.T) {
 	}
 }
 
-func TestBootTimeIsInThePast(t *testing.T) {
-	if _, err := os.Stat("/proc/stat"); err != nil {
-		t.Skip("no /proc")
-	}
-	boot, ok := bootTimeMs()
-	if !ok || boot <= 0 || boot > time.Now().UnixMilli() {
-		t.Errorf("boot = %d, %v; want a time before now", boot, ok)
-	}
-	// 이 테스트 프로세스의 시작 시각(부팅 + 틱)은 지금보다 앞이고, 몇 분 안이다.
-	ticks, ok := readProcStart(os.Getpid())
+// 이 테스트 프로세스의 시작 시각은 지금보다 앞이고, 몇 분 안이다.
+func TestProcStartIsInThePast(t *testing.T) {
+	start, ok := procStartUnixMs(os.Getpid())
 	if !ok {
-		t.Fatal("no start time for this process")
+		t.Skip("이 OS 에서는 프로세스 표를 읽지 않는다")
 	}
-	n, _ := strconv.ParseInt(ticks, 10, 64)
-	start := boot + n*1000/userHZ
 	if age := time.Now().UnixMilli() - start; age < -opencodeStartSlackMs || age > int64(10*time.Minute/time.Millisecond) {
-		t.Errorf("this process started %dms ago by /proc, want a small positive age", age)
+		t.Errorf("this process started %dms ago by the process table, want a small positive age", age)
 	}
 }
 
@@ -609,12 +599,12 @@ func TestOpencodeExe(t *testing.T) {
 	if got := opencodeExe(os.Getpid(), "/home/u/.opencode/bin/opencode"); got != "/home/u/.opencode/bin/opencode" {
 		t.Errorf("absolute argv0 = %q, want it kept (a symlink outlives an upgrade)", got)
 	}
-	if _, err := os.Stat("/proc/self/exe"); err != nil {
-		t.Skip("no /proc")
+	if _, ok := procExe(os.Getpid()); !ok {
+		t.Skip("이 OS 에서는 프로세스 표를 읽지 않는다")
 	}
 	self, _ := os.Executable()
 	self, _ = filepath.EvalSymlinks(self)
-	if got := opencodeExe(os.Getpid(), "opencode"); got != self {
+	if got, _ := filepath.EvalSymlinks(opencodeExe(os.Getpid(), "opencode")); got != self {
 		t.Errorf("relative argv0 = %q, want the running executable %q", got, self)
 	}
 }

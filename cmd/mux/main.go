@@ -76,6 +76,11 @@ func rawVersion(injected string, info *debug.BuildInfo, ok bool) string {
 }
 
 func main() {
+	// macOS 의 옛 설정 폴더(~/Library/Application Support/mux)를 ~/.config/mux 로 한 번 옮긴다(tmux/configdir.go).
+	// 어느 명령으로 들어오든 경로를 읽기 전에 해야 한다. 실패는 말하지 않는다 — 훅 경로(panel --auto·border)도 여기를
+	// 지나고, 옮기지 못하면 새 자리에서 빈 설정으로 시작할 뿐이다.
+	_, _, _ = tmux.MigrateLegacyConfigDir()
+
 	info, ok := debug.ReadBuildInfo()
 
 	var herdrMode, claudeMode bool
